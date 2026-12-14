@@ -18,10 +18,10 @@ def main():
             d=summary["daily"]
             if not d["weights_complete"] or any(n<30 for n in d["coverage"].values()) or d["roster_status"]=="FALLBACK_UNVERIFIED":status="PARTIAL"
         if a.mode in ("market","all"):
-            from .market import run_market
+            from .market import run_market,HEALTHY_SOURCE_STATES
             summary["market"]=run_market(db)
             m=summary["market"]
-            if m["fresh"]<1 or (m.get("ym") or {}).get("status")!="OK" or any(s["status"]!="OK" for s in m["event_sources"].values()):status="PARTIAL"
+            if m["fresh"]<1 or (m.get("ym") or {}).get("status")!="OK" or any(s["status"] not in HEALTHY_SOURCE_STATES for s in m["event_sources"].values()):status="PARTIAL"
         summary["db_bytes_after"]=db.rpc("monitor_storage_bytes")
     except Exception as e:
         status="FAILED";summary["error"]=type(e).__name__
