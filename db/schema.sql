@@ -4,7 +4,7 @@ create table public.daily_context (day date primary key,captured_at timestamptz 
 create table public.market_snapshots (bucket timestamptz primary key,captured_at timestamptz not null,payload jsonb not null);
 create table public.market_events (id text primary key,first_seen timestamptz not null,published_at timestamptz,payload jsonb not null);
 create index market_events_seen_idx on public.market_events(first_seen desc);
-create table public.forecasts (id uuid primary key default gen_random_uuid(),created_at timestamptz not null default now(),asof timestamptz not null,horizon text not null check(horizon in ('2H','14D')),direction text not null check(direction in ('UP','DOWN','NEUTRAL','INSUFFICIENT_DATA')),target_at timestamptz not null,baseline_symbol text,baseline_price numeric,evidence jsonb not null,evaluated_at timestamptz,outcome jsonb,check(target_at>asof));
+create table public.forecasts (id uuid primary key default gen_random_uuid(),created_at timestamptz not null default now(),asof timestamptz not null,horizon text not null check(horizon in ('1H','2H','7D','14D')),direction text not null check(direction in ('UP','DOWN','NEUTRAL','INSUFFICIENT_DATA')),target_at timestamptz not null,baseline_symbol text,baseline_price numeric,evidence jsonb not null,evaluated_at timestamptz,outcome jsonb,check(target_at>asof));
 create index forecasts_asof_idx on public.forecasts(asof desc);
 create table public.collector_runs (id text primary key,captured_at timestamptz not null,mode text not null,status text not null,summary jsonb not null);
 alter table public.fundamental_daily enable row level security;
