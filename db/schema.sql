@@ -27,3 +27,27 @@ update public.fundamental_daily set payload=payload-'sec_evidence'-'news' where 
 $$;
 revoke all on function public.monitor_retention() from public,anon,authenticated;
 grant execute on function public.monitor_retention() to service_role;
+
+-- Applied to Supabase on 2026-12-18; independent continuity monitor.
+-- Hourly momentum state, independent of price forecasts.
+create table public.momentum_states (
+  slot_at timestamptz primary key,
+  asof timestamptz not null,
+  created_at timestamptz not null default now(),
+  direction text check (direction in ('UP','DOWN','NEUTRAL')),
+  status text not null check (status in ('ESTABLISHED','CONTINUATION','STRENGTHENING','WEAKENING','REVERSAL_RISK','REVERSAL_CONFIRMED','NEUTRAL','NO_DATA','MARKET_CLOSED')),
+  strength text check (strength in ('WEAK','MODERATE','STRONG')),
+  reversal_risk text check (reversal_risk in ('LOW','ELEVATED','HIGH')),
+  baseline_symbol text,
+  baseline_price numeric check (baseline_price > 0),
+  baseline_bar_end timestamptz check (baseline_bar_end <= asof),
+  forecast_id uuid unique references public.forecasts(id) on delete set null,
+  evidence jsonb not null check (jsonb_typeof(evidence) = 'object'),
+  check ((status in ('NO_DATA','MARKET_CLOSED') and direction is null and strength is null and reversal_risk is null)
+      or (status not in ('NO_DATA','MARKET_CLOSED') and direction is not null and strength is not null and reversal_risk is not null and baseline_symbol is not null and baseline_price is not null and baseline_bar_end is not null)),
+  check (status <> 'NEUTRAL' or direction = 'NEUTRAL'),
+  check (status not in ('ESTABLISHED','CONTINUATION','STRENGTHENING','WEAKENING','REVERSAL_CONFIRMED') or direction in ('UP','DOWN'))
+);
+alter table public.momentum_states enable row level security;
+revoke all on public.momentum_states from public,anon,authenticated;
+grant select,insert on public.momentum_states to service_role;
