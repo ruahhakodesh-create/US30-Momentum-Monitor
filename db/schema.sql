@@ -29,7 +29,7 @@ revoke all on function public.monitor_retention() from public,anon,authenticated
 grant execute on function public.monitor_retention() to service_role;
 
 -- Applied to Supabase on 2026-12-18; independent continuity monitor.
--- Hourly momentum state, independent of price forecasts.
+-- Hourly information state; quote fields are optional and used only to document market reaction.
 create table public.momentum_states (
   slot_at timestamptz primary key,
   asof timestamptz not null,
@@ -44,7 +44,7 @@ create table public.momentum_states (
   forecast_id uuid unique references public.forecasts(id) on delete set null,
   evidence jsonb not null check (jsonb_typeof(evidence) = 'object'),
   check ((status in ('NO_DATA','MARKET_CLOSED') and direction is null and strength is null and reversal_risk is null)
-      or (status not in ('NO_DATA','MARKET_CLOSED') and direction is not null and strength is not null and reversal_risk is not null and baseline_symbol is not null and baseline_price is not null and baseline_bar_end is not null)),
+      or (status not in ('NO_DATA','MARKET_CLOSED') and direction is not null and strength is not null and reversal_risk is not null)),
   check (status <> 'NEUTRAL' or direction = 'NEUTRAL'),
   check (status not in ('ESTABLISHED','CONTINUATION','STRENGTHENING','WEAKENING','REVERSAL_CONFIRMED') or direction in ('UP','DOWN'))
 );
