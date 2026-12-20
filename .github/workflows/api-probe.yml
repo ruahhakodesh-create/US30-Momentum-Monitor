@@ -1,0 +1,43 @@
+name: US30 API integration probe
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/api-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: us30-collector
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Test model responses
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          python - <<'PY'
+          from monitor.common import DB
+          from monitor.api_monitor import api_request, LUNA, SOL
+          db=DB()
+          probes=[
+            (LUNA,"probe_classify","Return JSON with one key ok equal to true.",{"test":"synthetic"},512,0),
+            (LUNA,"probe_search","Use web search to locate the official SEC EDGAR website. Return JSON with keys ok and url.",{"test":"synthetic"},1000,1),
+            (SOL,"probe_analysis","Return JSON with one key ok equal to true.",{"test":"synthetic"},512,0),
+          ]
+          for model,stage,prompt,data,tokens,search in probes:
+              result,sources=api_request(db,model,stage,prompt,data,tokens,search)
+              if result.get("ok") is not True: raise RuntimeError(stage+" invalid output")
+              if search and not sources: raise RuntimeError(stage+" no sources")
+              print(stage+" OK",flush=True)
+          PY
