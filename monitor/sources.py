@@ -418,7 +418,61 @@ def official_calendar(db):
 
 def macro_context(db):
     calendar=fmp_calendar(db);official=official_calendar(db)
-    return {"vendor_calendar_status":calendar.get("status"),"vendor_calendar_observed_at":calendar.get("at"),
+    surveyed=state(db,"macro_pre_release_consensus")
+    return {"survey_consensus":sorted(surveyed.get("entries",{}).values(),key=lambda x:x["scheduled_at"])[-20:],
+            "vendor_calendar_status":calendar.get("status"),"vendor_calendar_observed_at":calendar.get("at"),
             "vendor_events":sorted(calendar.get("entries",{}).values(),key=lambda x:x["scheduled_at"])[:60],
             "official_release_schedule":official.get("entries",[]),"official_schedule_health":official.get("health",{}),
             "note":"Only a pre_release_estimate with observation strictly before the release is a stored expectation; vendor actual requires official verification. Schedule alone is not consensus."}
+
+def official_direct_evidence(row):
+    """Fetch the original document only from a configured official hostname.
+    Exact source date is preserved; do not use an inferred time of day.
+    A listing headline or snippet alone cannot verify a release.
+    """
+    p=row["payload"];feed=p.get("feed") or "";u=p.get("url")
+    if p.get("source_type")!="OFFICIAL" or not https_url(u):return []
+    if feed.startswith("ir_"):base=IR.get(feed[3:])
+    else:base=PRIMARY_FEEDS.get(feed) or OFFICIAL_LISTINGS.get(feed)
+    if not base:return []
+    allowed=same_host(u,base)
+    if feed=="official_bea":allowed=(urlsplit(u).hostname or "") in ("www.bea.gov","bea.gov","apps.bea.gov")
+    if not allowed:return []
+    try:
+        # Redirects are permitted only within the configured origin. No
+        # credential is sent to publisher URLs.
+        r=requests.get(u,headers=UA,timeout=12,allow_redirects=False)
+        if r.status_code!=200:return []
+        soup=BeautifulSoup(r.content,"html.parser")
+        h=soup.find("h1");title=" ".join(h.stripped_strings) if h else ""
+        if len(title)<15:return []
+        # Reject landing/index pages and require the release title to match
+        # the discovered headline, not simply the host.
+        words=lambda s:{w for w in re.findall(r"[a-z0-9]+",s.lower()) if len(w)>3}
+        a,b=words(title),words(p.get("title",""))
+        if not b or len(a&b)<max(2,min(len(b),len(a))//2):return []
+        body=soup.find("article") or soup.find("main") or soup.select_one("[role=main]")
+        if body is None:return []
+        for x in body.select("script,style,nav,footer,aside,form"):x.decompose()
+        paragraphs=[" ".join(x.stripped_strings) for x in body.select("p,li,table")]
+        paragraphs=[x for x in paragraphs if 35<len(x)<12000]
+        if not paragraphs:return []
+        text=" ".join(paragraphs)
+        if len(text)<250:return []
+        # Preserve the beginning and high-information paragraphs.
+        ranked=[x for x in paragraphs if re.search(r"\d|guidance|outlook|forecast|expect|earnings|rate|policy|announc|revenue",x,re.I)]
+        excerpt=(text[:4500]+"\n"+"\n".join(ranked[:10]))[:10000]
+        pub=p.get("publication_time")
+        precision=p.get("publication_precision")
+        if not pub or precision not in ("DATE","TIMESTAMP"):return []
+        return [{"url":u,"title":title,"publication_time":pub,"publication_precision":precision,
+                 "excerpt":excerpt,"origin":"DIRECT_OFFICIAL_RELEASE"}]
+    except Exception:return []
+
+def source_review_stats(reviews):
+    stats={}
+    for r in reviews:
+        k=r["payload"].get("feed") or "unknown"
+        counts=stats.setdefault(k,{})
+        counts[r["status"]]=counts.get(r["status"],0)+1
+    return stats
