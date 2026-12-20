@@ -18,10 +18,20 @@ def main():
             d=summary["daily"]
             if not d["weights_complete"] or any(n<30 for n in d["coverage"].values()) or d["roster_status"]=="FALLBACK_UNVERIFIED":status="PARTIAL"
         if a.mode in ("market","all"):
-            from .market import run_market,HEALTHY_SOURCE_STATES
-            summary["market"]=run_market(db)
+            from .api_monitor import collect_market
+            from .market import HEALTHY_SOURCE_STATES
+            summary["market"]=collect_market(db)
             m=summary["market"]
-            if m["fresh"]<1 or (m.get("ym") or {}).get("status")!="OK" or any(s["status"] not in HEALTHY_SOURCE_STATES for s in m["event_sources"].values()):status="PARTIAL"
+            if m["quote_status"]!="OK" or any(s not in HEALTHY_SOURCE_STATES for s in m["event_sources"].values()):status="PARTIAL"
+        if a.mode=="check":
+            from .api_monitor import api_check
+            summary["api_check"]=api_check()
+        if a.mode in ("daily","market","all"):
+            from .api_monitor import run_monitor
+            astat,asummary=run_monitor(db,a.mode)
+            summary["api_monitor"]={"status":astat,"analysis":asummary.get("analysis"),"error":asummary.get("error")}
+            if astat=="ERROR":status="FAILED"
+            elif astat!="OK":status="PARTIAL"
         summary["db_bytes_after"]=db.rpc("monitor_storage_bytes")
     except Exception as e:
         status="FAILED";summary["error"]=type(e).__name__
