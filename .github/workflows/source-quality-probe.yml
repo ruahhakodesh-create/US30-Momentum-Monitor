@@ -57,3 +57,5 @@ jobs:
           PY
 
 # Revalidate after restricting date parsing to the individual release.
+
+# Revalidate direct issuer RSS discovery and first-seen latency tracking.
