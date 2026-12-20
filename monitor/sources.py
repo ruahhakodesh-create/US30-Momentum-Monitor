@@ -145,7 +145,7 @@ def extract_listing(name,url,html,at,theme):
         if not re.search(r"news|press|release|story|stories|article|media",path,re.I) or path.lower().endswith((".pdf",".zip",".xlsx")):continue
         pub=None
         for parent in list(a.parents)[:5]:
-            if parent.name in ("main","body","html","nav"):break
+            if parent.name in ("main","body","html","nav","[document]"):break
             txt=" ".join(parent.stripped_strings)
             if len(txt)>1100:break
             ts=[]
@@ -157,6 +157,7 @@ def extract_listing(name,url,html,at,theme):
             if len(distinct)>1:break
             if len(distinct)==1:
                 pub=ts[0];break
+            if parent.name in ("article","li","tr"):break
         if not pub:continue
         if pub[2]>at+timedelta(minutes=2):continue
         dated.add(link)
