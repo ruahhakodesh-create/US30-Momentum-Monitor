@@ -1,15 +1,3 @@
-const crypto = require('node:crypto');
-const hash = s => crypto.createHash('sha256').update(s).digest();
-function allowed(req) {
-  const pw=process.env.DASHBOARD_PASSWORD;
-  if (!pw) return false;
-  const header=req.headers.authorization || '';
-  if (!header.startsWith('Basic ')) return false;
-  try {
-    const value=Buffer.from(header.slice(6),'base64').toString('utf8');
-    return crypto.timingSafeEqual(hash(value),hash('monitor:'+pw));
-  } catch { return false; }
-}
 async function query(table, params) {
   const base=process.env.SUPABASE_URL, key=process.env.SUPABASE_SECRET_KEY;
   if (!base || !key) throw Error('configuration');
@@ -24,10 +12,11 @@ module.exports=async function handler(req,res) {
   res.setHeader('Cache-Control','private, no-store, max-age=0');
   res.setHeader('X-Content-Type-Options','nosniff');
   if (req.method!=='GET') return res.status(405).json({error:'METHOD'});
-  if (!process.env.DASHBOARD_PASSWORD || !process.env.SUPABASE_URL || !process.env.SUPABASE_SECRET_KEY) {
+  if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SECRET_KEY) {
     return res.status(503).json({error:'CONFIGURATION'});
   }
-  if (!allowed(req)) return res.status(401).json({error:'AUTH'});
+  // The preview deployment is protected by Vercel Authentication. Never expose data on a public production alias.
+  if (process.env.VERCEL_ENV !== 'preview') return res.status(403).json({error:'PROTECTED_PREVIEW_ONLY'});
   try {
     const since=new Date(Date.now()-3*86400000).toISOString();
     const sigFields='id,asof,direction,strength,risk,headline,reason,sources';
