@@ -21,7 +21,7 @@ jobs:
           cache: pip
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest discover -s tests -v
-      - name: Verify price bars and stored analysis without paid API
+      - name: Verify final collector mode and previously stored signal
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
@@ -45,5 +45,6 @@ jobs:
           print('VERIFIED_INITIAL_SIGNAL',signal['id'],signal['direction'],'components',len(signal['evidence']['assessments']),flush=True)
           print('API_REMAINING',db.rpc('monitor_api_remaining'),flush=True)
           PY
+          python -m monitor.run --mode market
 
 # Revalidate source freshness test and populate observed chart history.
