@@ -41,3 +41,5 @@ jobs:
               if search and not sources: raise RuntimeError(stage+" no sources")
               print(stage+" OK",flush=True)
           PY
+
+# Recheck web search compatibility after response format fix.
