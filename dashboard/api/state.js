@@ -15,8 +15,9 @@ module.exports=async function handler(req,res) {
   if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SECRET_KEY) {
     return res.status(503).json({error:'CONFIGURATION'});
   }
-  // The preview deployment is protected by Vercel Authentication. Never expose data on a public production alias.
-  if (process.env.VERCEL_ENV !== 'preview') return res.status(403).json({error:'PROTECTED_PREVIEW_ONLY'});
+  // Vercel Authentication is configured for ALL deployments, including production domains.
+  // Do not disable project Deployment Protection or add public exceptions for this API.
+  if (!['preview','production'].includes(process.env.VERCEL_ENV)) return res.status(403).json({error:'PROTECTED_DEPLOYMENT_ONLY'});
   try {
     const since=new Date(Date.now()-3*86400000).toISOString();
     const sigFields='id,asof,direction,strength,risk,headline,reason,sources';
