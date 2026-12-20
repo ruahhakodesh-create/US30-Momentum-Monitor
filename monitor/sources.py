@@ -44,6 +44,15 @@ IR={
 "V":"https://investor.visa.com/news/",
 "WMT":"https://stock.walmart.com/",
 }
+# Explicitly published feeds and a bounded probe of the common Q4 RSS endpoint.
+# A probe is never counted as a working source unless valid, dated feed entries
+# are actually returned. These are public endpoints; never bypass HTTP blocks.
+IR_RSS={
+"AAPL":"https://www.apple.com/newsroom/rss-feed.rss",
+"BA":"https://investors.boeing.com/rss/pressrelease.aspx",
+"NVDA":"https://nvidianews.nvidia.com/cats/press_release.xml",
+}
+Q4_IR={"AMZN","AXP","CRM","CSCO","DIS","GOOGL","JNJ","SHW","TRV","V"}
 PRIMARY_FEEDS={
 "official_bea":"https://apps.bea.gov/rss/rss.xml",
 "official_treasury_announcements":"https://www.treasurydirect.gov/TA_WS/securities/announced/rss",
@@ -174,6 +183,7 @@ def primary_feed(name,url,at):
     # A primary RSS channel with old releases is only healthy as a transport;
     # freshness and coverage are reported separately.
     rows=[r for r in rows if r["published_at"]>=(at-timedelta(days=3)).isoformat()]
+    if not rows and meta.get("status")=="OK":meta={**meta,"status":"NO_RECENT_ITEMS"}
     for r in rows:r["payload"].update(publication_time=r["published_at"],publication_precision="TIMESTAMP")
     return rows,metrics(rows,meta,at)
 
@@ -199,6 +209,19 @@ def issuer_listing(name,url,at,theme):
     except requests.HTTPError as e:return [],metrics([],{"status":"HTTP_ERROR","http_status":e.response.status_code if e.response is not None else None,"url":url},at)
     except Exception as e:return [],metrics([],{"status":type(e).__name__,"url":url},at)
 
+def issuer_news(ticker,url,at):
+    name="ir_"+ticker;theme="company_"+ticker
+    candidate=IR_RSS.get(ticker)
+    if not candidate and ticker in Q4_IR:
+        candidate="https://"+urlsplit(url).netloc+"/rss/pressrelease.aspx"
+    if candidate:
+        rows,meta=primary_feed(name,candidate,at)
+        if meta["status"] in ("OK","NO_RECENT_ITEMS") and meta.get("latest_published_at"):
+            for row in rows:row["payload"]["theme"]=theme
+            return rows,{**meta,"method":"DIRECT_RSS","listing_url":url}
+    rows,meta=issuer_listing(name,url,at,theme)
+    return rows,meta
+
 def collect_primary(db,tickers):
     at=now()
     jobs=[(k,u,None) for k,u in PRIMARY_FEEDS.items()]
@@ -210,7 +233,7 @@ def collect_primary(db,tickers):
             jobs.append(("ir_"+ticker,url,"company_"+ticker))
     def run(job):
         k,u,theme=job
-        return k,issuer_listing(k,u,at,theme) if theme else primary_feed(k,u,at)
+        return k,issuer_news(k[3:],u,at) if k.startswith("ir_") else issuer_listing(k,u,at,theme) if theme else primary_feed(k,u,at)
     rows=[];health={"ir_"+t:{"status":"NO_CONFIGURED_ISSUER_SOURCE"} for t in tickers if t not in IR}
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
         for k,(items,meta) in pool.map(run,jobs):
@@ -353,7 +376,7 @@ def fmp_calendar(db):
         age=(at-datetime.fromisoformat(prior["at"])).total_seconds()
         # A denied endpoint is not polled 96 times per day.
         interval=900 if prior.get("status") in ("OK","EMPTY") else 43200
-        if 0<=age<interval:return {**prior,"cached":True}
+        if 0<=age<interval and not (prior.get("status")=="MISSING_KEY" and os.getenv("FMP_API_KEY","").strip()):return {**prior,"cached":True}
     except (KeyError,ValueError,TypeError):pass
     client=FMP(db)
     items,status=client.get("economic-calendar",{"from":(at.date()-timedelta(days=3)).isoformat(),"to":(at.date()+timedelta(days=7)).isoformat()})
@@ -436,7 +459,7 @@ def official_direct_evidence(row):
     if feed.startswith("ir_"):base=IR.get(feed[3:])
     else:base=PRIMARY_FEEDS.get(feed) or OFFICIAL_LISTINGS.get(feed)
     if not base:return []
-    allowed=same_host(u,base)
+    allowed=same_host(u,base) or (feed.startswith("ir_") and bool(IR_RSS.get(feed[3:])) and same_host(u,IR_RSS[feed[3:]]))
     if feed=="official_bea":allowed=(urlsplit(u).hostname or "") in ("www.bea.gov","bea.gov","apps.bea.gov")
     if not allowed:return []
     try:
@@ -477,3 +500,27 @@ def source_review_stats(reviews):
         counts=stats.setdefault(k,{})
         counts[r["status"]]=counts.get(r["status"],0)+1
     return stats
+
+def first_seen_stats(rows):
+    """Latency among captured unique URLs, not a measure of uncaptured news."""
+    import statistics
+    groups={}
+    for r in rows:
+        p=r.get("payload") or {};k=p.get("feed") or "unknown"
+        g=groups.setdefault(k,{"lags":[],"dated_only":0,"captured":0})
+        g["captured"]+=1
+        if p.get("publication_precision")=="DATE":
+            g["dated_only"]+=1;continue
+        try:
+            seen=datetime.fromisoformat(r["first_seen"].replace("Z","+00:00"))
+            published=datetime.fromisoformat(r["published_at"].replace("Z","+00:00"))
+            lag=(seen-published).total_seconds()/60
+            if lag>=0:g["lags"].append(lag)
+        except (KeyError,ValueError,TypeError):pass
+    result={}
+    for k,g in groups.items():
+        values=sorted(g["lags"])
+        result[k]={"captured_unique_urls":g["captured"],"date_only":g["dated_only"],"timed_samples":len(values),
+                   "median_detection_min":round(statistics.median(values),1) if values else None,
+                   "p90_detection_min":round(values[max(0,int(len(values)*.9+.999)-1)],1) if values else None}
+    return result
