@@ -1,0 +1,424 @@
+"""Independent primary and secondary information sources, without LLM calls.
+Missing entitlements, missing dates and inaccessible issuer pages are explicit.
+"""
+import concurrent.futures, hashlib, os, re
+from datetime import datetime, date, time, timedelta, timezone
+from urllib.parse import urljoin, urlsplit
+from email.utils import parsedate_to_datetime
+import requests
+import pandas as pd
+from bs4 import BeautifulSoup
+from .common import now, stamp, num, clean, NY
+
+# Official release listings, not guessed vendor feeds. Each listing is fetched
+# directly, then a linked RSS/Atom feed or individually dated release is parsed.
+IR={
+"AAPL":"https://investor.apple.com/investor-relations/",
+"AMGN":"https://investors.amgen.com/news-releases",
+"AMZN":"https://ir.aboutamazon.com/overview/default.aspx",
+"AXP":"https://ir.americanexpress.com/investor-relations/default.aspx",
+"BA":"https://investors.boeing.com/investors/news/default.aspx",
+"CAT":"https://www.caterpillar.com/en/news/corporate-press-releases.html",
+"CRM":"https://investor.salesforce.com/news/",
+"CSCO":"https://investor.cisco.com/news/",
+"CVX":"https://www.chevron.com/newsroom/archive?contenttype=press+release",
+"DIS":"https://investors.thewaltdisneycompany.com/news/",
+"GOOGL":"https://abc.xyz/investor/news/",
+"GS":"https://www.goldmansachs.com/pressroom/",
+"HD":"https://ir.homedepot.com/news-releases/2026",
+"HON":"https://investor.honeywell.com/",
+"IBM":"https://newsroom.ibm.com/latest-news-corporate?l=25",
+"JNJ":"https://investor.jnj.com/overview/",
+"JPM":"https://www.jpmorganchase.com/ir/news",
+"KO":"https://investors.coca-colacompany.com/news-events/press-releases",
+"MCD":"https://corporate.mcdonalds.com/corpmcd/our-stories/press-releases.html",
+"MMM":"https://investors.3m.com/news-events/press-releases",
+"MRK":"https://www.merck.com/media/news/",
+"MSFT":"https://news.microsoft.com/source/tag/press-releases/",
+"NKE":"https://investors.nike.com/news-events/press-releases",
+"NVDA":"https://investor.nvidia.com/home/default.aspx",
+"PG":"https://us.pg.com/newsroom/news-releases/",
+"SHW":"https://investors.sherwin-williams.com/press-releases/",
+"TRV":"https://investor.travelers.com/newsroom/press-releases/default.aspx",
+"UNH":"https://www.unitedhealthgroup.com/newsroom/press-releases.html",
+"V":"https://investor.visa.com/news/",
+"WMT":"https://stock.walmart.com/",
+}
+PRIMARY_FEEDS={
+"official_bea":"https://apps.bea.gov/rss/rss.xml",
+"official_treasury_announcements":"https://www.treasurydirect.gov/TA_WS/securities/announced/rss",
+"official_treasury_auctions":"https://www.treasurydirect.gov/TA_WS/securities/auctioned/rss",
+"official_eia":"https://www.eia.gov/rss/press_rss.xml",
+"official_eia_energy":"https://www.eia.gov/rss/todayinenergy.xml",
+"official_ecb":"https://www.ecb.europa.eu/rss/press.html",
+}
+OFFICIAL_LISTINGS={"official_treasury_news":"https://home.treasury.gov/news/press-releases"}
+BLS_CAL="https://www.bls.gov/schedule/news_release/bls.ics"
+BEA_CAL="https://www.bea.gov/news/schedule"
+FMP_BASE="https://financialmodelingprep.com/stable/"
+FMP_FIELDS={
+"analyst-estimates":("date","epsAvg","epsLow","epsHigh","revenueAvg","revenueLow","revenueHigh","numAnalystsEps","numAnalystsRevenue"),
+"price-target-consensus":("targetHigh","targetLow","targetConsensus","targetMedian"),
+"grades-consensus":("strongBuy","buy","hold","sell","strongSell","consensus"),
+}
+UA={"User-Agent":"Mozilla/5.0 (compatible; US30 information monitor)","Accept":"text/html, application/rss+xml, application/atom+xml, application/xml, */*"}
+DATE_PAT=re.compile(r"\b(?:\d{4}-\d{2}-\d{2}|(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.?\s+\d{1,2},?\s+\d{4}|\d{1,2}[./]\d{1,2}[./]\d{4})\b",re.I)
+
+def state(db,key):
+    return next(iter(db.get("api_monitor_control",{"key":"eq."+key,"select":"payload","limit":"1"})),{}).get("payload") or {}
+def put(db,key,payload):
+    db.upsert("api_monitor_control",[{"key":key,"payload":clean(payload),"updated_at":stamp()}])
+
+def publication(value):
+    """Return original publication value, precision and ordering timestamp.
+    Midnight for a date-only item is only a database ordering key.
+    """
+    if value is None:return None
+    if isinstance(value,(int,float)) and not isinstance(value,bool):
+        try:
+            d=datetime.fromtimestamp(value,timezone.utc)
+            return d.isoformat(),"TIMESTAMP",d
+        except (ValueError,OverflowError,OSError):return None
+    raw=str(value).strip()
+    if not raw:return None
+    try:
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}",raw):raise ValueError()
+        d=datetime.fromisoformat(raw.replace("Z","+00:00"))
+        if d.tzinfo is not None:return d.isoformat(),"TIMESTAMP",d.astimezone(timezone.utc)
+    except ValueError:
+        try:
+            d=parsedate_to_datetime(raw)
+            if d.tzinfo is not None:return d.isoformat(),"TIMESTAMP",d.astimezone(timezone.utc)
+        except (TypeError,ValueError,OverflowError):pass
+    m=DATE_PAT.search(raw)
+    if not m:return None
+    v=m.group().replace(".","")
+    for fmt in ("%Y-%m-%d","%B %d, %Y","%b %d, %Y","%B %d %Y","%b %d %Y","%m/%d/%Y","%m%d%Y"):
+        try:
+            d=datetime.strptime(v,fmt).date()
+            return d.isoformat(),"DATE",datetime.combine(d,time.min,timezone.utc)
+        except ValueError:pass
+    return None
+
+def same_host(a,b):
+    def h(u):return (urlsplit(u).hostname or "").lower().removeprefix("www.")
+    return bool(h(a) and h(a)==h(b))
+def https_url(u):
+    try:return urlsplit(u).scheme=="https" and bool(urlsplit(u).hostname) and not urlsplit(u).username
+    except (TypeError,ValueError):return False
+def event(name,title,url,pub,at,snippet="",official=False,theme=None,publisher=None):
+    if not title or not https_url(url) or not pub:return None
+    value,precision,index=pub
+    if index<at-timedelta(days=3) or index>at+timedelta(minutes=2):return None
+    return {"id":hashlib.sha256(url.encode()).hexdigest(),"first_seen":at.isoformat(),"published_at":index.isoformat(),
+       "payload":{"title":str(title)[:300],"url":url,"publisher":publisher or name,"theme":theme or name,
+       "snippet":str(snippet or "")[:350],"source_type":"OFFICIAL" if official else "DISCOVERY_VERIFY_ORIGINAL",
+       "feed":name,"publication_time":value,"publication_precision":precision}}
+
+def metrics(rows,meta,at):
+    # Observed sample lag, NOT a measure of all unseen/missed news. Date-only
+    # entries cannot yield minute-level lag. First discovery in DB is retained.
+    lags=[]
+    for r in rows:
+        p=r["payload"]
+        if p.get("publication_precision")=="DATE":continue
+        try:lags.append(max(0,(at-datetime.fromisoformat(r["published_at"].replace("Z","+00:00"))).total_seconds()/60))
+        except (TypeError,ValueError):pass
+    return {**meta,"recent_rows":len(rows),"timestamp_rows":len(lags),"date_only_rows":sum(r["payload"].get("publication_precision")=="DATE" for r in rows),
+            "oldest_sample_age_min":round(max(lags),1) if lags else None,"newest_sample_age_min":round(min(lags),1) if lags else None,
+            "measured_at":at.isoformat()}
+
+def upsert_events(db,rows):
+    unique={r["id"]:r for r in rows}
+    for i in range(0,len(unique),100):db.upsert("market_events",list(unique.values())[i:i+100],ignore=True)
+    return len(unique)
+
+def extract_listing(name,url,html,at,theme):
+    soup=BeautifulSoup(html,"html.parser")
+    result=[]; dated=set(); newest=None
+    # Prefer links inside individually dated, bounded release cards.
+    for a in soup.find_all("a",href=True):
+        title=" ".join(a.stripped_strings)
+        link=urljoin(url,a["href"])
+        if not 22<=len(title)<=300 or not https_url(link) or not same_host(link,url) or link==url:continue
+        path=urlsplit(link).path
+        if not re.search(r"news|press|release|story|stories|article|media",path,re.I) or path.lower().endswith((".pdf",".zip",".xlsx")):continue
+        pub=None
+        for parent in list(a.parents)[:5]:
+            if parent.name in ("main","body","html","nav"):break
+            txt=" ".join(parent.stripped_strings)
+            if len(txt)>1100:break
+            ts=[]
+            for tag in parent.select("time[datetime], [itemprop=datePublished], [class*='date'], [class*='Date']"):
+                p=publication(tag.get("datetime") or tag.get("content") or tag.get_text(" ",strip=True))
+                if p:ts.append(p)
+            if not ts:ts=[p for m in DATE_PAT.finditer(txt) if (p:=publication(m.group()))]
+            distinct={p[0] for p in ts}
+            if len(distinct)>1:break
+            if len(distinct)==1:
+                pub=ts[0];break
+        if not pub:continue
+        if pub[2]>at+timedelta(minutes=2):continue
+        dated.add(link)
+        if newest is None or pub[2]>newest:newest=pub[2]
+        row=event(name,title,link,pub,at,official=True,theme=theme)
+        if row:result.append(row)
+    result=list({r["id"]:r for r in result}.values())
+    status="OK" if result else "NO_RECENT_ITEMS" if dated else "NO_DATED_RELEASES"
+    return result,{"status":status,"dated_links":len(dated),"latest_published_at":newest.isoformat() if newest else None,"url":url,"method":"DATED_HTML"}
+
+def primary_feed(name,url,at):
+    from .market import read_feed
+    rows,meta=read_feed(name,url,at,wide=True,official=True)
+    # A primary RSS channel with old releases is only healthy as a transport;
+    # freshness and coverage are reported separately.
+    rows=[r for r in rows if r["published_at"]>=(at-timedelta(days=3)).isoformat()]
+    for r in rows:r["payload"].update(publication_time=r["published_at"],publication_precision="TIMESTAMP")
+    return rows,metrics(rows,meta,at)
+
+def issuer_listing(name,url,at,theme):
+    try:
+        r=requests.get(url,headers=UA,timeout=12);r.raise_for_status()
+        final=r.url
+        if not same_host(final,url):return [],metrics([],{"status":"UNVERIFIED_REDIRECT","url":url},at)
+        soup=BeautifulSoup(r.content,"html.parser")
+        # Prefer an explicitly linked feed on the same issuer host.
+        for link in soup.select("link[rel=alternate][href], a[href]"):
+            href=link.get("href","");kind=link.get("type","")
+            if not ("rss" in kind.lower() or "atom" in kind.lower() or re.search(r"(?:rss|atom)(?:[./?]|$)",href,re.I)):continue
+            u=urljoin(final,href)
+            if not https_url(u) or not same_host(u,final):continue
+            rows,meta=primary_feed(name,u,at)
+            if meta["status"] in ("OK","NO_RECENT_ITEMS"):
+                for row in rows:row["payload"]["theme"]=theme
+                return rows,{**meta,"method":"LINKED_FEED","listing_url":url}
+            break
+        rows,meta=extract_listing(name,final,r.content,at,theme)
+        return rows,metrics(rows,{**meta,"http_status":r.status_code},at)
+    except requests.HTTPError as e:return [],metrics([],{"status":"HTTP_ERROR","http_status":e.response.status_code if e.response is not None else None,"url":url},at)
+    except Exception as e:return [],metrics([],{"status":type(e).__name__,"url":url},at)
+
+def collect_primary(db,tickers):
+    at=now()
+    jobs=[(k,u,None) for k,u in PRIMARY_FEEDS.items()]
+    jobs.extend((k,u,k) for k,u in OFFICIAL_LISTINGS.items())
+    for ticker in tickers:
+        if ticker in IR:
+            url=IR[ticker]
+            if ticker=="HD":url=url.rsplit("/",1)[0]+"/"+str(at.astimezone(NY).year)
+            jobs.append(("ir_"+ticker,url,"company_"+ticker))
+    def run(job):
+        k,u,theme=job
+        return k,issuer_listing(k,u,at,theme) if theme else primary_feed(k,u,at)
+    rows=[];health={"ir_"+t:{"status":"NO_CONFIGURED_ISSUER_SOURCE"} for t in tickers if t not in IR}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        for k,(items,meta) in pool.map(run,jobs):
+            health[k]=meta;rows.extend(items)
+    upsert_events(db,rows)
+    return health
+
+def yahoo_rows(ticker,items,at):
+    rows=[]
+    for n in items or []:
+        if not isinstance(n,dict):continue
+        c=n.get("content",n)
+        if not isinstance(c,dict):continue
+        u=c.get("url") or (c.get("canonicalUrl") or {}).get("url") or c.get("link")
+        provider=c.get("provider")
+        if isinstance(provider,dict):provider=provider.get("displayName")
+        p=publication(c.get("published_at") or c.get("pubDate") or c.get("providerPublishTime"))
+        r=event("yahoo_"+ticker,c.get("title"),u,p,at,c.get("snippet") or c.get("summary"),
+                theme="company_"+ticker,publisher=c.get("publisher") or provider or "Yahoo Finance")
+        if r:rows.append(r)
+    return rows
+def collect_yahoo(db,tickers,mode):
+    at=now();last=state(db,"yahoo_news_poll")
+    try:
+        age=(at-datetime.fromisoformat(last["at"])).total_seconds()
+        if 0<=age<3600:return {k:{**v,"cached":True} for k,v in last["health"].items()}
+    except (KeyError,ValueError,TypeError):pass
+    def one(t):
+        try:
+            import yfinance as yf
+            news=yf.Ticker(t).get_news(count=8) or []
+            rows=yahoo_rows(t,news,at)
+            return t,rows,metrics(rows,{"status":"OK" if rows else "NO_DATED_RECENT_ITEMS" if news else "NO_RESULTS","received":len(news)},at)
+        except Exception as e:return t,[],metrics([],{"status":type(e).__name__},at)
+    rows=[];health={}
+    # Daily's existing Yahoo news fetch is reused when it belongs to this run.
+    if mode in ("daily","all"):
+        day=at.astimezone(NY).date().isoformat()
+        stored=db.get("fundamental_daily",{"day":"eq."+day,"select":"ticker,payload,captured_at","limit":"31"})
+        for item in stored:
+            t=item["ticker"];p=item["payload"];news=p.get("news")
+            if t not in tickers:continue
+            found=yahoo_rows(t,news,at);rows.extend(found)
+            status=p.get("errors",{}).get("news") or ("OK" if found else "NO_DATED_RECENT_ITEMS" if news else "NO_RESULTS")
+            health["yahoo_"+t]=metrics(found,{"status":status,"method":"DAILY_SNAPSHOT"},at)
+    missing=[t for t in tickers if "yahoo_"+t not in health]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        for ticker,found,meta in pool.map(one,missing):
+            rows.extend(found);health["yahoo_"+ticker]=meta
+    upsert_events(db,rows)
+    put(db,"yahoo_news_poll",{"at":at.isoformat(),"health":health})
+    return health
+
+class FMP:
+    """Optional read-only provider, capped below the advertised free quota.
+    No key in logs, errors, database or source URLs.
+    """
+    def __init__(self,db):
+        self.db=db;self.key=os.getenv("FMP_API_KEY","").strip()
+        self.usage=state(db,"fmp_usage")
+    def get(self,endpoint,params):
+        if not self.key:return None,"MISSING_KEY"
+        at=now()
+        cutoff=(at-timedelta(hours=24)).isoformat()
+        calls=[t for t in self.usage.get("calls",[]) if t>=cutoff]
+        if len(calls)>=200:return None,"LOCAL_QUOTA_GUARD"
+        calls.append(at.isoformat());self.usage={"calls":calls};put(self.db,"fmp_usage",self.usage)
+        try:
+            r=requests.get(FMP_BASE+endpoint,params={**params,"apikey":self.key},timeout=12)
+            if r.status_code in (401,402,403):return None,"ENTITLEMENT_OR_KEY_"+str(r.status_code)
+            if r.status_code==429:return None,"RATE_LIMIT"
+            if r.status_code!=200:return None,"HTTP_"+str(r.status_code)
+            data=r.json()
+            if not isinstance(data,list):return None,"INVALID_RESPONSE"
+            return data,"OK" if data else "EMPTY"
+        except Exception as e:return None,type(e).__name__
+
+def fmp_daily(db,tickers):
+    client=FMP(db);out={t:{"source":"Financial Modeling Prep","retrieved_at":stamp(),"status":{},"data":{}} for t in tickers}
+    if not client.key:
+        for t in tickers:out[t]["status"]={k:"MISSING_KEY" for k in FMP_FIELDS}
+        return out
+    # Probe the most commonly covered Basic ticker first. Endpoint access
+    # denied for AAPL is not silently treated as a zero consensus.
+    ordered=sorted(tickers,key=lambda t:t!="AAPL")
+    for endpoint,fields in FMP_FIELDS.items():
+        blocked=None
+        for t in ordered:
+            if blocked:data,status=None,blocked
+            else:
+                params={"symbol":t}
+                if endpoint=="analyst-estimates":params.update(period="annual",page=0,limit=5)
+                data,status=client.get(endpoint,params)
+                if status in ("RATE_LIMIT","LOCAL_QUOTA_GUARD","ENTITLEMENT_OR_KEY_401") or (t=="AAPL" and status in ("ENTITLEMENT_OR_KEY_402","ENTITLEMENT_OR_KEY_403")):
+                    blocked=status
+            values=[{k:x[k] for k in fields if k in x} for x in (data or []) if isinstance(x,dict) and (not x.get("symbol") or x["symbol"]==t)]
+            values=[v for v in values if v and any(x is not None for x in v.values())]
+            if status=="OK" and not values:status="NO_USABLE_FIELDS"
+            out[t]["status"][endpoint]=status
+            if values:out[t]["data"][endpoint]=values[:5] if endpoint=="analyst-estimates" else values[:1]
+    return out
+
+def fmp_fingerprint(x):
+    # Retrieval time, transient access failures and price data are not revisions.
+    data=(x or {}).get("data") or {}
+    return {k:v for k,v in data.items() if v}
+
+def merge_calendar(previous,items,at):
+    """Keep the last observed forecast strictly BEFORE its scheduled release.
+    Never backfill an 'expected' value from a post-release calendar response.
+    """
+    keep={}
+    for k,v in previous.items():
+        try:
+            when=datetime.fromisoformat(v["scheduled_at"])
+            if at-timedelta(days=3)<=when<=at+timedelta(days=8):keep[k]=v
+        except (KeyError,TypeError,ValueError):pass
+    for x in items or []:
+        if not isinstance(x,dict) or x.get("country")!="US" or str(x.get("impact","")).lower() not in ("high","medium"):continue
+        title=x.get("event")
+        try:
+            d=datetime.fromisoformat(str(x["date"]).replace("Z","+00:00"))
+            d=d.replace(tzinfo=timezone.utc) if d.tzinfo is None else d.astimezone(timezone.utc)
+        except (KeyError,ValueError,TypeError):continue
+        if not title or not at-timedelta(days=3)<=d<=at+timedelta(days=8):continue
+        k=hashlib.sha256((str(title)+"|"+d.isoformat()+"|"+str(x.get("unit"))).encode()).hexdigest()
+        row={**keep.get(k,{}),"event":str(title)[:180],"scheduled_at":d.isoformat(),"unit":x.get("unit"),
+             "impact":x.get("impact"),"source":FMP_BASE+"economic-calendar","previous":num(x.get("previous"))}
+        estimate=num(x.get("estimate"));actual=num(x.get("actual"))
+        if at<d and estimate is not None and actual is None:
+            row.update(pre_release_estimate=estimate,estimate_observed_at=at.isoformat())
+        if at>=d and actual is not None:
+            row.update(vendor_actual=actual,actual_observed_at=at.isoformat(),actual_status="VERIFY_OFFICIAL_RELEASE")
+        keep[k]=row
+    return keep
+
+def fmp_calendar(db):
+    at=now();prior=state(db,"fmp_macro_calendar")
+    try:
+        age=(at-datetime.fromisoformat(prior["at"])).total_seconds()
+        # A denied endpoint is not polled 96 times per day.
+        interval=900 if prior.get("status") in ("OK","EMPTY") else 43200
+        if 0<=age<interval:return {**prior,"cached":True}
+    except (KeyError,ValueError,TypeError):pass
+    client=FMP(db)
+    items,status=client.get("economic-calendar",{"from":(at.date()-timedelta(days=3)).isoformat(),"to":(at.date()+timedelta(days=7)).isoformat()})
+    rows=merge_calendar(prior.get("entries",{}),items,at)
+    result={"at":at.isoformat(),"status":status,"entries":rows}
+    put(db,"fmp_macro_calendar",result)
+    return result
+
+def parse_bls_calendar(text,at):
+    rows=[];event_data=None
+    for line in re.sub(r"\r?\n[ \t]","",text).splitlines():
+        if line=="BEGIN:VEVENT":event_data={}
+        elif line=="END:VEVENT" and event_data is not None:
+            try:
+                raw=event_data["DTSTART"];name=event_data["SUMMARY"]
+                if raw.endswith("Z"):when=datetime.strptime(raw,"%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+                elif event_data.get("DTSTART_TZ")=="America/New_York":when=datetime.strptime(raw,"%Y%m%dT%H%M%S").replace(tzinfo=NY)
+                else:when=None
+                if when and at-timedelta(days=3)<=when<=at+timedelta(days=7):
+                    rows.append({"event":name.replace(r"\,",","),"scheduled_at":when.isoformat(),"source":BLS_CAL,"consensus":None})
+            except (KeyError,ValueError):pass
+            event_data=None
+        elif event_data is not None and ":" in line:
+            key,val=line.split(":",1);parts=key.split(";")
+            event_data[parts[0]]=val
+            if parts[0]=="DTSTART":
+                for p in parts[1:]:
+                    if p.startswith("TZID="):event_data["DTSTART_TZ"]=p[5:]
+    return rows
+
+def official_calendar(db):
+    at=now();prior=state(db,"official_macro_calendar")
+    try:
+        if 0<=(at-datetime.fromisoformat(prior["at"])).total_seconds()<21600:return prior
+    except (KeyError,TypeError,ValueError):pass
+    entries=[];health={}
+    try:
+        r=requests.get(BLS_CAL,headers=UA,timeout=12);r.raise_for_status()
+        if "BEGIN:VCALENDAR" not in r.text:raise ValueError()
+        rows=parse_bls_calendar(r.text,at);entries.extend(rows);health["bls_calendar"]="OK" if rows else "NO_DATED_UPCOMING_RELEASES"
+    except requests.HTTPError as e:health["bls_calendar"]="HTTP_"+str(e.response.status_code if e.response is not None else "ERROR")
+    except Exception as e:health["bls_calendar"]=type(e).__name__
+    try:
+        r=requests.get(BEA_CAL,headers=UA,timeout=12);r.raise_for_status()
+        soup=BeautifulSoup(r.content,"html.parser");rows=[]
+        for tr in soup.select("tr"):
+            cells=tr.find_all("td")
+            if len(cells)<2:continue
+            raw=" ".join(cells[0].stripped_strings)
+            title=" ".join(cells[-1].stripped_strings)
+            # BEA page explicitly reports Eastern time.
+            for year in (at.astimezone(NY).year,at.astimezone(NY).year+1):
+                try:when=datetime.strptime(raw+" "+str(year),"%B %d %I:%M %p %Y").replace(tzinfo=NY)
+                except ValueError:continue
+                if title and at-timedelta(days=3)<=when<=at+timedelta(days=7):
+                    rows.append({"event":title[:200],"scheduled_at":when.isoformat(),"source":BEA_CAL,"consensus":None})
+        entries.extend(rows);health["bea_calendar"]="OK" if rows else "NO_DATED_UPCOMING_RELEASES"
+    except requests.HTTPError as e:health["bea_calendar"]="HTTP_"+str(e.response.status_code if e.response is not None else "ERROR")
+    except Exception as e:health["bea_calendar"]=type(e).__name__
+    result={"at":at.isoformat(),"health":health,"entries":entries[:50]}
+    put(db,"official_macro_calendar",result)
+    return result
+
+def macro_context(db):
+    calendar=fmp_calendar(db);official=official_calendar(db)
+    return {"vendor_calendar_status":calendar.get("status"),"vendor_calendar_observed_at":calendar.get("at"),
+            "vendor_events":sorted(calendar.get("entries",{}).values(),key=lambda x:x["scheduled_at"])[:60],
+            "official_release_schedule":official.get("entries",[]),"official_schedule_health":official.get("health",{}),
+            "note":"Only a pre_release_estimate with observation strictly before the release is a stored expectation; vendor actual requires official verification. Schedule alone is not consensus."}
