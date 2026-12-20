@@ -1,8 +1,5 @@
 name: US30 API integration probe
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/api-probe.yml']
   workflow_dispatch:
 permissions:
   contents: read
