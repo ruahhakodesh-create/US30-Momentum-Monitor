@@ -39,7 +39,7 @@ module.exports=async function handler(req,res) {
     const s=lastRun[0]?.summary || {};
     return res.status(200).json({quotes:series,signals:all,latestQuote:quotes[0] || null,
       run:lastRun[0]?{at:lastRun[0].captured_at,status:lastRun[0].status,analysis:s.analysis||null,
-        unreviewed:s.unreviewed||0,pending:s.verification_pending||0,unverified:s.unverified||0}:null,
+        unreviewed:s.unreviewed||0,pending:s.verification_pending||0,unverified:s.unverified||0,pendingGroups:s.pending_groups??null,highPriority:s.high_priority_groups??null,budgetDeferred:!!s.budget_deferred}:null,
       collector:collector[0]||null,serverTime:new Date().toISOString()});
   } catch {
     return res.status(503).json({error:'DATABASE'});
