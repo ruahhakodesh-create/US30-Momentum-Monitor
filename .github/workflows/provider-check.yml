@@ -1,0 +1,54 @@
+name: US30 provider credentials validation
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/provider-check.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate provider responses without exposing secrets
+        env:
+          FMP_API_KEY: ${{ secrets.FMP_API_KEY }}
+          BLS_API_KEY: ${{ secrets.BLS_API_KEY }}
+          EIA_API_KEY: ${{ secrets.EIA_API_KEY }}
+        run: |
+          python - <<'PY'
+          import json,os,urllib.request,urllib.parse,urllib.error,datetime
+          def call(url,params=None,body=None):
+              if params:url+='?'+urllib.parse.urlencode(params,doseq=True)
+              try:
+                  req=urllib.request.Request(url,data=json.dumps(body).encode() if body else None,headers={'User-Agent':'US30 data monitor','Content-Type':'application/json'})
+                  with urllib.request.urlopen(req,timeout=20) as r:return r.status,json.load(r)
+              except urllib.error.HTTPError as e:return e.code,None
+              except Exception as e:return type(e).__name__,None
+          fmp=os.getenv('FMP_API_KEY','').strip()
+          bls=os.getenv('BLS_API_KEY','').strip()
+          eia=os.getenv('EIA_API_KEY','').strip()
+          print('KEY_PRESENT',{'FMP':bool(fmp),'BLS':bool(bls),'EIA':bool(eia)},flush=True)
+          at=datetime.date.today()
+          if fmp:
+              for endpoint,params in [('profile',{'symbol':'AAPL'}),('analyst-estimates',{'symbol':'AAPL','period':'annual','page':0,'limit':5}),('price-target-consensus',{'symbol':'AAPL'}),('grades-consensus',{'symbol':'AAPL'}),('economic-calendar',{'country':'US','from':at.isoformat(),'to':(at+datetime.timedelta(days=7)).isoformat()})]:
+                  status,data=call('https://financialmodelingprep.com/stable/'+endpoint,{**params,'apikey':fmp})
+                  print('FMP',endpoint,'HTTP',status,'rows',len(data) if isinstance(data,list) else None,'fields',sorted(data[0]) if isinstance(data,list) and data and isinstance(data[0],dict) else [],flush=True)
+          if bls:
+              ids=['CUSR0000SA0','CUSR0000SA0L1E','CES0000000001','LNS14000000','WPSFD4']
+              status,data=call('https://api.bls.gov/publicAPI/v2/timeseries/data/',body={'seriesid':ids,'startyear':str(at.year-1),'endyear':str(at.year),'registrationkey':bls})
+              print('BLS HTTP',status,'status',(data or {}).get('status'),flush=True)
+              for row in (data or {}).get('Results',{}).get('series',[]):
+                  latest=next((x for x in row.get('data',[]) if x.get('period','').startswith('M') and x.get('period')!='M13'),{})
+                  print('BLS_SERIES',row.get('seriesID'),'period',latest.get('year'),latest.get('period'),'value',latest.get('value'),flush=True)
+              print('BLS_MESSAGES_COUNT',len((data or {}).get('message',[])),flush=True)
+          if eia:
+              for sid,route in [('WCESTUS1','petroleum/stoc/wstk'),('NW2_EPG0_SWO_R48_BCF','natural-gas/stor/wkly')]:
+                  status,data=call('https://api.eia.gov/v2/'+route+'/data/',{'api_key':eia,'frequency':'weekly','data[0]':'value','facets[series][]':sid,'sort[0][column]':'period','sort[0][direction]':'desc','length':2})
+                  rows=(data or {}).get('response',{}).get('data',[])
+                  print('EIA_SERIES',sid,'HTTP',status,'rows',len(rows),'latest', [{k:r.get(k) for k in ('period','value','units')} for r in rows],flush=True)
+          PY
