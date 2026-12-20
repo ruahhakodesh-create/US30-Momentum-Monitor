@@ -183,7 +183,11 @@ def get_fundamentals(db):
     weights=[x["weight"] for x in packed]
     if not ctx["payload"].get("weights_complete") or any(not isinstance(w,(float,int)) or w<=0 for w in weights) or abs(sum(weights)-1)>.0001 or len({x["weight_at"] for x in packed})!=1:
         return None
-    return {"day":ctx["day"],"roster":sorted(roster),"rows":packed,"weight_date":packed[0]["weight_at"]}
+    macro={}
+    for key in ("DFF","DGS2","DGS10","ICSA","UNRATE","CPIAUCSL","PCEPILFE","RSAFS","INDPRO","PAYEMS","PPIACO"):
+        v=(ctx["payload"].get("fred") or {}).get(key)
+        if isinstance(v,dict):macro[key]={"url":v.get("url"),"observations":(v.get("observations") or [])[:2],"error":v.get("error")}
+    return {"day":ctx["day"],"roster":sorted(roster),"rows":packed,"weight_date":packed[0]["weight_at"],"macro_context":macro}
 
 def fundamental_values(fund):
     # Compare expectations themselves, not retrieval time, spot price, or moving-window labels.
@@ -641,7 +645,7 @@ def analyze(db,fund,roster,events,new_keys,prev,health,delta,fp,coverage=None):
         e=prev["evidence"]
         prior={"asof":prev["asof"],"direction":prev["direction"],"reason":prev["reason"],"assessments":e.get("assessments"),"active_events":e.get("active_events"),"fundamental_summary":e.get("fundamental_summary"),"daily_summary":e.get("daily_summary")}
     p+="\n"+(Path(__file__).resolve().parents[1]/"ANALYSIS.md").read_text(encoding="utf-8")
-    p+="\nDane kolumnowe: stosuj column_keys dla list. Powody ocen ogranicz do jednej konkretnej frazy (maks. 140 znaków każda), zachowaj 30 pełnych ocen. coverage zawiera niezweryfikowane nagłówki wyłącznie jako ostrzeżenie o brakach, NIGDY jako dowód kierunku. Nie zakładaj, że oczekujące zdarzenie jest prawdziwe. Jeżeli niepewność może zmienić znak wyniku, użyj NO_DATA i nazwij brak. Jeśli wiesz, że brak dotyczy spółki, jej daily/combined oznacz UNKNOWN. NEUTRAL oznacza brak przewagi na wystarczających danych, nie brak danych. Jeżeli rynek nieczynny, nie twierdź, że rozpoczęła się sesja."
+    p+="\nFRED macro_context to tło z datą obserwacji, nie dowód nowego impulsu, jeżeli brak zweryfikowanej daty publikacji i konsensusu.\nDane kolumnowe: stosuj column_keys dla list. Powody ocen ogranicz do jednej konkretnej frazy (maks. 140 znaków każda), zachowaj 30 pełnych ocen. coverage zawiera niezweryfikowane nagłówki wyłącznie jako ostrzeżenie o brakach, NIGDY jako dowód kierunku. Nie zakładaj, że oczekujące zdarzenie jest prawdziwe. Jeżeli niepewność może zmienić znak wyniku, użyj NO_DATA i nazwij brak. Jeśli wiesz, że brak dotyczy spółki, jej daily/combined oznacz UNKNOWN. NEUTRAL oznacza brak przewagi na wystarczających danych, nie brak danych. Jeżeli rynek nieczynny, nie twierdź, że rozpoczęła się sesja."
     result,_=api_request(db,SOL,"analysis",p,{"asof":stamp(),"ny_time":now().astimezone(NY).isoformat(),
       "fundamentals":compact_fund_for_ai(fund),"roster_verification":roster,"verified_events":events,"new_keys":new_keys,
       "fundamental_delta":delta,"previous_state":prior,"feed_health":health,"coverage":coverage},10000)
@@ -718,7 +722,13 @@ def run_monitor(db,mode,collect=True):
         # Subsequent executions continue the unresolved queue.
         initial_ready=not prev and len(pending)<=CLASSIFY_PER_RUN and bool(verified_context(reviews))
         verify_limit=0 if initial_ready else 6
+        budget_deferred=False
+        recent_cost=db.get("api_calls",{"stage":"eq.analysis","status":"eq.COMPLETED","order":"created_at.desc","limit":"1","select":"reserve_usd"})
+        analysis_headroom=min(.8,max(.35,float(recent_cost[0]["reserve_usd"])*1.10)) if recent_cost else .45
         for start in range(0,min(len(representatives),verify_limit),3):
+            if float(db.rpc("monitor_api_remaining")) < analysis_headroom+.09:
+                budget_deferred=True
+                break
             try:
                 verified=verify_batch(db,representatives[start:start+3],recent,fund)
             except (ValueError,RuntimeError) as e:
@@ -736,10 +746,11 @@ def run_monitor(db,mode,collect=True):
                   "note":"Unconfirmed headlines are NOT evidence. The signal cannot be considered fully verified when important facts or sources remain unresolved."}
         new=[r for r in reviews if r["status"]=="verified"]
         report.update({"unreviewed":max(0,len(pending)-CLASSIFY_PER_RUN),"verification_pending":sum(r["status"]=="candidate" for r in reviews),
-                       "verification_errors":verification_errors,"pending_groups":len(outstanding),"high_priority_groups":len(high),
+                       "verification_errors":verification_errors,"pending_groups":len(outstanding),"high_priority_groups":len(high),"budget_deferred":budget_deferred,
                        "unverified":sum(r["status"]=="unverified" for r in reviews),"new_verified":len(new)})
         if report["unreviewed"] or report["verification_pending"]:
             status="BACKLOG"
+        if budget_deferred:status="BUDGET_LIMIT"
         if verification_errors:
             status="BUDGET_LIMIT" if "API budget exhausted" in verification_errors[0] else "ERROR"
         values=fundamental_values(fund);fp=digest(values)
