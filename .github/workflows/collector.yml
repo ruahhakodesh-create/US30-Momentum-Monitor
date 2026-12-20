@@ -1,8 +1,5 @@
 name: US30 collector
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/collector.yml']
   workflow_dispatch:
     inputs:
       mode:
@@ -35,5 +32,5 @@ jobs:
           SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          MODE: ${{ github.event_name == 'push' && 'market' || inputs.mode }}
+          MODE: ${{ inputs.mode }}
         run: python -m monitor.run --mode "$MODE"
