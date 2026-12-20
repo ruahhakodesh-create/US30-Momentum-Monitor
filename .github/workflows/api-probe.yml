@@ -29,3 +29,5 @@ jobs:
           SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
         run: python -m monitor.run --mode market
+
+# Revalidate real pipeline after separating search and structured extraction.
