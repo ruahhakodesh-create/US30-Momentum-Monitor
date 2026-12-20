@@ -45,3 +45,5 @@ jobs:
           print('VERIFIED_INITIAL_SIGNAL',signal['id'],signal['direction'],'components',len(signal['evidence']['assessments']),flush=True)
           print('API_REMAINING',db.rpc('monitor_api_remaining'),flush=True)
           PY
+
+# Revalidate source freshness test and populate observed chart history.
