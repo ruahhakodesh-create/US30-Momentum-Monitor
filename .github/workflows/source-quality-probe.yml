@@ -1,0 +1,57 @@
+name: US30 source quality validation
+on:
+  push:
+    branches: [source-quality-upgrade]
+    paths: ['.github/workflows/source-quality-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m compileall -q monitor tests
+      - run: python -m unittest discover -s tests -v
+      - name: Live read-only source checks without LLM
+        env:
+          FMP_API_KEY: ${{ secrets.FMP_API_KEY }}
+        run: |
+          python - <<'PY'
+          from monitor import sources
+          from monitor.common import BASELINE
+          from collections import Counter
+          import json
+          class ProbeDB:
+              def __init__(self):self.data={};self.events={}
+              def get(self,table,params):
+                  if table=='api_monitor_control':
+                      key=params.get('key','')[3:]
+                      return [{'payload':self.data[key]}] if key in self.data else []
+                  return []
+              def upsert(self,table,rows,ignore=False):
+                  if table=='api_monitor_control':
+                      for r in rows:self.data[r['key']]=r['payload']
+                  elif table=='market_events':
+                      for r in rows:self.events[r['id']]=r
+          db=ProbeDB()
+          primary=sources.collect_primary(db,BASELINE)
+          print('PRIMARY_SOURCE_RESULTS',json.dumps({k:{x:v.get(x) for x in ('status','recent_rows','dated_links','received','method','http_status','latest_published_at')} for k,v in primary.items()}),flush=True)
+          print('PRIMARY_EVENT_COUNT',len(db.events),flush=True)
+          assert len([k for k in primary if k.startswith('ir_')])==30
+          assert any(v.get('status') in ('OK','NO_RECENT_ITEMS') for v in primary.values()),'No usable official sources'
+          yahoo=sources.collect_yahoo(db,BASELINE,'market')
+          print('YAHOO_COVERAGE',dict(Counter(v['status'] for v in yahoo.values())),flush=True)
+          print('YAHOO_ROWS',sum(v.get('recent_rows',0) for v in yahoo.values()),flush=True)
+          calendar=sources.macro_context(db)
+          print('CALENDAR_STATUS',calendar['vendor_calendar_status'],calendar['official_schedule_health'],'SCHEDULE_ROWS',len(calendar['official_release_schedule']),'VENDOR_ROWS',len(calendar['vendor_events']),flush=True)
+          fmp=sources.fmp_daily(db,['AAPL'])
+          print('FMP_AAPL_STATUS',fmp['AAPL']['status'],flush=True)
+          assert len(db.events)>0,'No observable news rows'
+          PY
