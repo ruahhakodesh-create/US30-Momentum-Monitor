@@ -1,6 +1,6 @@
 """Event-driven information monitor. Prices never enter the AI payload."""
 import argparse, concurrent.futures, hashlib, json, os, re, unicodedata, uuid
-from datetime import timedelta
+from datetime import date, timedelta
 from urllib.parse import urlsplit
 import requests
 from .common import DB, now, stamp, clean, NY
@@ -336,7 +336,7 @@ def run_monitor(db,mode):
         health=collect_company_news(db,fund)
         report["feed_health"]=health
         if not fund:raise RuntimeError("Incomplete fundamentals or weights; run daily first")
-        if (now().astimezone(NY).date()-__import__("datetime").date.fromisoformat(fund["day"])).days>5:raise RuntimeError("Stale fundamental snapshot")
+        if (now().astimezone(NY).date()-date.fromisoformat(fund["day"])).days>5:raise RuntimeError("Stale fundamental snapshot")
         prev=latest(db,"api_signals")
         if prev:mark_processed(db,prev["evidence"].get("processed_keys",[]))
         pending,reviews=collect_candidates(db)
@@ -362,10 +362,15 @@ def run_monitor(db,mode):
         delta=fund_delta(ctl.get("values",{}),values) if changed else {}
         material_delta=False
         if changed:
-            verdict,_=api_request(db,LUNA,"fundamental_filter",
+            saved_filter=control(db,"fundamental_filter")
+            if saved_filter and saved_filter.get("hash")==fp:
+                verdict=saved_filter["verdict"]
+            else:
+                verdict,_=api_request(db,LUNA,"fundamental_filter",
                'Oceń wyłącznie czy porównywalne zmiany oczekiwań, rekomendacji, wyników lub nowych dokumentów SEC mogą materialnie zmienić ważone tło DJIA. Pomijaj szum i zmianę okresu bez porównywalności; wątpliwe materialne kieruj do analizy. Nie wydawaj sygnału. JSON {"material":true/false,"reason":"..."}',
                {"changes":delta,"weights":{x["ticker"]:x["weight"] for x in fund["rows"]}},1500)
             if not isinstance(verdict.get("material"),bool):raise RuntimeError("Invalid fundamental filter")
+            set_control(db,"fundamental_filter",{"hash":fp,"verdict":verdict})
             material_delta=verdict["material"]
             if not material_delta:set_control(db,"fundamentals",{"hash":fp,"values":values})
         if not prev and (report["unreviewed"] or report["verification_pending"]):
