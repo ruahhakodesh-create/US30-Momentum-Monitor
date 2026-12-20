@@ -27,10 +27,11 @@ const $=id=>document.getElementById(id), svg=$('svg'), chart=$('chart'), tip=$('
 const NS='http://www.w3.org/2000/svg', pl=new Intl.NumberFormat('pl-PL',{maximumFractionDigits:0});
 const time=t=>new Intl.DateTimeFormat('pl-PL',{timeZone:'Europe/Warsaw',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}).format(new Date(t));
 const directions={UP:'WZROSTOWY',DOWN:'SPADKOWY',NEUTRAL:'NEUTRALNY',NO_DATA:'BRAK DANYCH'};
+const risks={LOW:'niskie',ELEVATED:'podwyższone',HIGH:'wysokie',UNKNOWN:'nieustalone'};
 let data=null,selected=null,loading=false;
 function el(tag,attrs={},value){const n=document.createElementNS(NS,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));if(value!==undefined)n.textContent=value;svg.append(n);return n}
 function showInfo(s){
-  $('state').textContent=s?'SYGNAŁ '+(directions[s.direction]||'—'):'OCZEKIWANIE NA PIERWSZĄ ANALIZĘ';
+  $('state').textContent=s?'SYGNAŁ '+(directions[s.direction]||'—')+(s.risk?' · Ryzyko: '+(risks[s.risk]||s.risk):''):'OCZEKIWANIE NA PIERWSZĄ ANALIZĘ';
   $('headline').textContent=s?.headline||'';
   $('reason').textContent=s?.reason||'';
   const sources=$('sources');sources.replaceChildren();
@@ -41,7 +42,7 @@ function render(){
   svg.replaceChildren();
   const W=chart.clientWidth,H=chart.clientHeight;
   svg.setAttribute('viewBox','0 0 '+W+' '+H);
-  const l=W<600?55:68,r=16,t=22,b=42,iw=Math.max(1,W-l-r),ih=Math.max(1,H-t-b);
+  const l=W<600?55:68,r=30,t=22,b=42,iw=Math.max(1,W-l-r),ih=Math.max(1,H-t-b);
   const q=data.quotes||[],signals=data.signals||[], now=Date.parse(data.serverTime)||Date.now();
   const recent=q.at(-1),latest=signals.at(-1);
   $('quote').textContent=recent?pl.format(recent.v):'—';
@@ -111,6 +112,11 @@ function render(){
     const Y=v=>t+ih*.08+(max+pad-v)/(max-min+2*pad)*ih*.84;
     let d='';for(const p of pts)d+=(p.break||!d?'M':'L')+X(p.t)+' '+Y(p.y)+' ';
     el('path',{d,class:'signal','pointer-events':'none'});
+    // Arrow signifies continuation without a forecast time or price target.
+    if(latest&&latest.direction!=='NO_DATA'){
+      const p=pts.at(-1),x=X(p.t),y=Y(p.y),dx=17,dy=({UP:-9,DOWN:9,NEUTRAL:0}[latest.direction]||0);
+      el('path',{d:'M'+x+' '+y+' L'+(x+dx)+' '+(y+dy)+' l-6 '+(-dy-3)+' M'+(x+dx)+' '+(y+dy)+' l-6 '+(-dy+3),class:'signal','pointer-events':'none'});
+    }
     for(const c of changes){
       const node=el('circle',{cx:X(c.t),cy:Y(c.y),r:5,class:'marker',tabindex:0,role:'button','aria-label':'Zmiana kierunku '+time(c.t)+' '+(directions[c.s.direction]||'')});
       const title=document.createElementNS(NS,'title');title.textContent=c.s.headline;node.append(title);
@@ -121,7 +127,10 @@ function render(){
   showInfo(signals.find(s=>s.id===selected)||latest);
   const run=data.run,collector=data.collector;
   let status=run?'Sprawdzenie: '+time(run.at):'Brak wykonań';
-  if(run?.status==='BACKLOG')status+=' · Oczekujące informacje: '+((run.unreviewed||0)+(run.pending||0));
+  if(run?.status==='BACKLOG')status+=' · Oczekująca weryfikacja: '+((run.unreviewed||0)+(run.pending||0));
+  if(run?.highPriority)status+=' · Priorytetowe zdarzenia do sprawdzenia: '+run.highPriority;
+  if(run?.status==='BUDGET_LIMIT')status+=' · Osiągnięty limit API lub rezerwa dla analizy — nasłuch niepełny';
+  if(run?.status==='PAUSED')status+=' · Analiza wstrzymana';
   if(run?.status==='PARTIAL')status+=' · Niepełna weryfikacja źródeł';
   if(run?.status==='ERROR')status+=' · Błąd analizy — ostatni sygnał niezweryfikowany';
   if(collector?.status==='FAILED'&&(!run||Date.parse(collector.captured_at)>=Date.parse(run.at)))status+=' · Błąd kolektora';
