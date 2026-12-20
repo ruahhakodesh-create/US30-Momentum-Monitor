@@ -20,14 +20,14 @@
 <p id="state">OCZEKIWANIE NA DANE</p><p id="headline"></p><p id="reason"></p><div id="sources"></div><div id="status" class="muted"></div>
 </section>
 </main>
-<dialog id="login"><form id="form"><label for="password">Hasło do dashboardu</label><input id="password" type="password" autocomplete="current-password" required><button>Otwórz</button><div id="loginError"></div></form></dialog>
+
 <script>
 'use strict';
 const $=id=>document.getElementById(id), svg=$('svg'), chart=$('chart'), tip=$('tip');
 const NS='http://www.w3.org/2000/svg', pl=new Intl.NumberFormat('pl-PL',{maximumFractionDigits:0});
 const time=t=>new Intl.DateTimeFormat('pl-PL',{timeZone:'Europe/Warsaw',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}).format(new Date(t));
 const directions={UP:'WZROSTOWY',DOWN:'SPADKOWY',NEUTRAL:'NEUTRALNY',NO_DATA:'BRAK DANYCH'};
-let data=null,selected=null,auth='',loading=false;
+let data=null,selected=null,loading=false;
 function el(tag,attrs={},value){const n=document.createElementNS(NS,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));if(value!==undefined)n.textContent=value;svg.append(n);return n}
 function showInfo(s){
   $('state').textContent=s?'SYGNAŁ '+(directions[s.direction]||'—'):'OCZEKIWANIE NA PIERWSZĄ ANALIZĘ';
@@ -131,19 +131,17 @@ function render(){
   $('status').textContent=status;
 }
 async function refresh(){
-  if(!auth||loading)return;
+  if(loading)return;
   loading=true;
   try{
-    const response=await fetch('/api/state',{headers:{Authorization:auth},cache:'no-store'});
-    if(response.status===401){auth='';$('loginError').textContent='Nieprawidłowe hasło.';if(!$('login').open)$('login').showModal();return}
+    const response=await fetch('/api/state',{cache:'no-store'});
     if(!response.ok){const err=await response.json().catch(()=>({}));$('status').textContent=err.error==='CONFIGURATION'?'Brakuje konfiguracji Vercel.':'Nie można pobrać danych. Ostatnie wskazanie niezweryfikowane.';return}
-    data=await response.json();if($('login').open)$('login').close();$('password').value='';$('loginError').textContent='';render();
+    data=await response.json();render();
   }catch{$('status').textContent='Brak połączenia. Ostatnie wskazanie niezweryfikowane.'}
   finally{loading=false}
 }
-$('form').addEventListener('submit',e=>{e.preventDefault();const p=$('password').value;auth='Basic '+btoa(String.fromCharCode(...new TextEncoder().encode('monitor:'+p)));refresh()});
 new ResizeObserver(()=>render()).observe(chart);
-$('login').showModal();
+refresh();
 setInterval(refresh,30000);
 </script>
 </body>
