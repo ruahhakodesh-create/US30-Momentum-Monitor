@@ -92,7 +92,7 @@ def company(ticker,ciks):
         for n in news:
             c=n.get("content",n)
             url=(c.get("canonicalUrl") or {}).get("url") or c.get("link")
-            out["news"].append({"title":c.get("title"),"published_at":c.get("pubDate") or c.get("providerPublishTime"),"url":url,"snippet":str(c.get("summary") or "")[:350]})
+            out["news"].append({"title":c.get("title"),"published_at":c.get("pubDate") or c.get("providerPublishTime"),"url":url,"publisher":(c.get("provider") or {}).get("displayName") if isinstance(c.get("provider"),dict) else c.get("publisher"),"snippet":str(c.get("summary") or "")[:350]})
     except Exception as e:out["errors"]["news"]=type(e).__name__
     try:out["sec_evidence"]=sec_company(ciks[ticker])
     except Exception as e:out["errors"]["sec"]=type(e).__name__
@@ -114,6 +114,11 @@ def run_daily(db):
     rows=[]
     for t in tickers:
         out=company(t,ciks);rows.append(out);print(t,"fields",len(out),"missing",",".join(out["errors"]),flush=True)
+    from .sources import fmp_daily, FMP_FIELDS
+    supplements=fmp_daily(db,tickers)
+    for r in rows:r["fmp"]=supplements[r["ticker"]]
+    fmp_coverage={k:sum(r["fmp"]["status"].get(k)=="OK" for r in rows) for k in FMP_FIELDS}
+    fmp_status={k:dict(__import__("collections").Counter(r["fmp"]["status"].get(k,"MISSING") for r in rows)) for k in FMP_FIELDS}
     prices=[r.get("weight_price") for r in rows]
     valid=all(p is not None and p>0 for p in prices) and len(set(r.get("weight_price_at") for r in rows))==1
     total=sum(prices) if valid else None
@@ -121,7 +126,7 @@ def run_daily(db):
     db.upsert("fundamental_daily",[{"day":day,"ticker":r["ticker"],"captured_at":at,"payload":r} for r in rows])
     from .market import collect_events
     events,event_status=collect_events(db,wide=True)
-    ctx={"roster":tickers,"roster_meta":meta,"weights_complete":valid,"weight_method":"same-session quoted closing prices / sum; secondary membership must be verified","fred":macro_daily(),"event_sources":event_status,"events_saved":events}
+    ctx={"roster":tickers,"roster_meta":meta,"weights_complete":valid,"weight_method":"same-session quoted closing prices / sum; secondary membership must be verified","fred":macro_daily(),"fmp_coverage":fmp_coverage,"fmp_status":fmp_status,"event_sources":event_status,"events_saved":events}
     db.upsert("daily_context",[{"day":day,"captured_at":at,"payload":ctx}])
     counts={k:sum(k in r and k not in r["errors"] for r in rows) for k in list(METHODS)+["sec_evidence","info"]}
-    return {"tickers":len(rows),"coverage":counts,"weights_complete":valid,"roster_status":meta["status"],"events":events,"event_sources":event_status}
+    return {"tickers":len(rows),"coverage":counts,"fmp_coverage":fmp_coverage,"fmp_status":fmp_status,"weights_complete":valid,"roster_status":meta["status"],"events":events,"event_sources":event_status}
