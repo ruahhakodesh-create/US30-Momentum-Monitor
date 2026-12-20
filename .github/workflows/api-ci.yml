@@ -1,0 +1,30 @@
+name: US30 API code tests
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'monitor/**'
+      - 'tests/**'
+      - 'dashboard/**'
+      - '.github/workflows/api-ci.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m compileall -q monitor tests
+      - run: python -m unittest discover -s tests -v
+      - run: node --check dashboard/api/state.js
+      - name: Validate browser JavaScript
+        run: |
+          python -c "from pathlib import Path; s=Path('dashboard/index.html').read_text(); Path('/tmp/us30-ui.js').write_text(s.split('<script>')[1].split('</script>')[0])"
+          node --check /tmp/us30-ui.js
