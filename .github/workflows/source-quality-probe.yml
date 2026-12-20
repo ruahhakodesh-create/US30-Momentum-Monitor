@@ -55,3 +55,5 @@ jobs:
           print('FMP_AAPL_STATUS',fmp['AAPL']['status'],flush=True)
           assert len(db.events)>0,'No observable news rows'
           PY
+
+# Revalidate after restricting date parsing to the individual release.
