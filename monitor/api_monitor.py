@@ -445,13 +445,18 @@ def analyze(db,fund,roster,events,new_keys,prev,health,delta,fp):
 def mark_processed(db,keys):
     if keys:db.call("PATCH","api_event_reviews",params={"event_key":"in.("+",".join(keys)+")","status":"eq.verified"},json={"status":"processed","updated_at":stamp()})
 
-def run_monitor(db,mode):
-    rid=os.getenv("GITHUB_RUN_ID",str(uuid.uuid4()))+"-"+os.getenv("GITHUB_RUN_ATTEMPT","1")+"-"+mode
+def run_monitor(db,mode,collect=True):
+    rid=os.getenv("GITHUB_RUN_ID",str(uuid.uuid4()))+"-"+os.getenv("GITHUB_RUN_ATTEMPT","1")+"-"+mode+("-"+str(uuid.uuid4())[:8] if not collect else "")
     report={}; status="OK"
     try:
         fund=get_fundamentals(db)
-        health=collect_company_news(db,fund)
-        if fund:health.update(collect_sec_news(db,fund))
+        if collect:
+            health=collect_company_news(db,fund)
+            if fund:health.update(collect_sec_news(db,fund))
+        else:
+            previous_run=latest(db,"api_monitor_runs","captured_at.desc")
+            health=dict((previous_run or {}).get("summary",{}).get("feed_health",{}))
+            if not health:raise RuntimeError("No previous source health; collect data first")
         broad=latest(db,"market_snapshots","captured_at.desc")
         if broad:
             health.update({"broad_"+k:v.get("status","UNAVAILABLE") for k,v in broad["payload"].get("event_sources",{}).items()})
@@ -493,7 +498,7 @@ def run_monitor(db,mode):
         if report["unreviewed"] or report["verification_pending"]:
             status="BACKLOG"
         if verification_errors:
-            status="ERROR"
+            status="BUDGET_LIMIT" if "API budget exhausted" in verification_errors[0] else "ERROR"
         values=fundamental_values(fund);fp=digest(values)
         ctl=control(db,"fundamentals")
         changed=bool(ctl and ctl.get("hash")!=fp)
@@ -528,7 +533,8 @@ def run_monitor(db,mode):
         else:report["analysis"]="NO_NEW_MATERIAL_INFORMATION"
         if status=="OK" and (report["unverified"] or any(v not in HEALTHY_SOURCE_STATES for v in health.values())):status="PARTIAL"
     except Exception as e:
-        status="ERROR";report["error"]=str(e)[:180] if isinstance(e,RuntimeError) else type(e).__name__
+        status="BUDGET_LIMIT" if isinstance(e,RuntimeError) and str(e)=="API budget exhausted" else "ERROR"
+        report["error"]=str(e)[:180] if isinstance(e,RuntimeError) else type(e).__name__
         # RuntimeError strings are internal fixed messages only; do not dump HTTP responses.
     db.upsert("api_monitor_runs",[{"id":rid,"captured_at":stamp(),"status":status,"summary":clean(report)}])
     print("API monitor:",status,report.get("analysis",""),report.get("error",""),flush=True)
