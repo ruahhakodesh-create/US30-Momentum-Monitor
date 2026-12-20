@@ -1,0 +1,44 @@
+import unittest
+from monitor.api_monitor import digest, norm_title, event_key, fundamental_values, weights_for, validate_analysis, fund_delta
+
+class ApiMonitorTests(unittest.TestCase):
+    def fund(self):
+        return {"roster":[f"T{i:02}" for i in range(30)],"rows":[{"ticker":f"T{i:02}","weight":1/30} for i in range(30)]}
+    def result(self,d="UP"):
+        return {"direction":d,"strength":"MODERATE","risk":"LOW","headline":"fact","reason":"reason",
+                "fundamental_summary":"background","daily_summary":"today","invalidation":"new fact",
+                "change_event_keys":["abc"],"assessments":[{"ticker":f"T{i:02}","fundamental":"DOWN","daily":"UP","combined":"UP",
+                "fundamental_reason":"background","daily_reason":"verified event","combined_reason":"current outweighs background","event_keys":["abc"]} for i in range(30)]}
+    def test_title_dedup(self):
+        self.assertEqual(norm_title("Fed cuts rates - Reuters","Reuters"),norm_title("FED CUTS RATES!","AP"))
+        self.assertEqual(event_key({"id":"1","payload":{"title":"Same headline - Reuters","publisher":"Reuters"}}),
+                         event_key({"id":"2","payload":{"title":"Same headline","publisher":"AP"}}))
+    def test_fundamental_fingerprint_ignores_price(self):
+        x={"ticker":"X","weight":.1,"eps_trend":[{"_row":"0q","current":2,"7daysAgo":1}]}
+        y={**x,"weight":.2,"eps_trend":[{"_row":"0q","current":2,"7daysAgo":3}]}
+        a=fundamental_values({"rows":[x]}); b=fundamental_values({"rows":[y]})
+        self.assertEqual(digest(a),digest(b))
+        self.assertEqual(fund_delta(a,b),{})
+    def test_daily_may_reverse_fundamental(self):
+        aa,w=validate_analysis(self.result(),self.fund(),[{"event_key":"abc"}])
+        self.assertAlmostEqual(w["fundamental"]["net"],-1)
+        self.assertAlmostEqual(w["daily"]["net"],1)
+        self.assertAlmostEqual(w["combined"]["net"],1)
+    def test_reject_incomplete(self):
+        a=self.result();a["assessments"].pop()
+        with self.assertRaises(RuntimeError):validate_analysis(a,self.fund(),[{"event_key":"abc"}])
+    def test_reject_unverified_direction(self):
+        a=self.result();a["assessments"][0]["event_keys"]=[]
+        with self.assertRaises(RuntimeError):validate_analysis(a,self.fund(),[{"event_key":"abc"}])
+    def test_reject_fundamental_as_daily_signal(self):
+        a=self.result()
+        for row in a["assessments"]:row.update(daily="NEUTRAL",event_keys=[])
+        with self.assertRaises(RuntimeError):validate_analysis(a,self.fund(),[{"event_key":"abc"}])
+    def test_reject_wrong_weighted_direction(self):
+        with self.assertRaises(RuntimeError):validate_analysis(self.result("DOWN"),self.fund(),[{"event_key":"abc"}])
+    def test_unknown_weight_is_not_neutral(self):
+        a=self.result()
+        for row in a["assessments"][:20]:row.update(daily="UNKNOWN",combined="UNKNOWN",event_keys=[])
+        with self.assertRaises(RuntimeError):validate_analysis(a,self.fund(),[{"event_key":"abc"}])
+
+if __name__=="__main__":unittest.main()
