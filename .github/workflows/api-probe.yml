@@ -21,7 +21,7 @@ jobs:
           cache: pip
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest discover -s tests -v
-      - name: Verify real 30-component initialization and database write
+      - name: Verify price bars and stored analysis without paid API
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
@@ -30,16 +30,18 @@ jobs:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
         run: |
           python - <<'PY'
-          from monitor.common import DB
-          from monitor.api_monitor import run_monitor, latest
+          from monitor.common import DB, now
+          from monitor.api_monitor import latest, collect_price_bars, lead_contracts
           db=DB()
-          status,summary=run_monitor(db,'market',collect=False)
-          print('Initialization',status,{k:v for k,v in summary.items() if k!='feed_health'},flush=True)
           signal=latest(db,'api_signals')
-          if not signal or summary.get('analysis')!='COMPLETED':
-              raise RuntimeError("End-to-end initialization incomplete: "+status+" "+str(summary.get('error','')))
-          evidence=signal.get('evidence',{})
-          if len(evidence.get('assessments',[]))!=30 or not evidence.get('roster_verification') or evidence.get('model')!='gpt-6.2-sol':
-              raise RuntimeError("Invalid signal provenance")
-          print('VERIFIED_INITIAL_SIGNAL',signal['id'],signal['direction'],'components',len(evidence['assessments']),flush=True)
+          assert signal and len(signal.get('evidence',{}).get('assessments',[]))==30
+          assert signal['evidence'].get('roster_verification') and signal['evidence'].get('model')=='gpt-6.2-sol'
+          at=now()
+          symbol=lead_contracts(at)['YM=F']
+          quote=collect_price_bars(db,symbol,at)
+          bars=db.get('api_price_bars',{'select':'symbol,bar_end,price','symbol':'eq.'+symbol,'order':'bar_end.desc','limit':'10'})
+          assert len(bars)>=2, 'No actual historical bars available'
+          print('VERIFIED_CHART',symbol,'observed bars',len(bars),'latest',bars[0],flush=True)
+          print('VERIFIED_INITIAL_SIGNAL',signal['id'],signal['direction'],'components',len(signal['evidence']['assessments']),flush=True)
+          print('API_REMAINING',db.rpc('monitor_api_remaining'),flush=True)
           PY
