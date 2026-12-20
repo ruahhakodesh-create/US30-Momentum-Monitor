@@ -5,7 +5,7 @@ from datetime import timedelta
 import requests
 import yfinance as yf
 from bs4 import BeautifulSoup
-from .common import now,stamp,clean,num,get_json,roster,technical,NY
+from .common import now,stamp,clean,num,get_json,roster,NY
 
 def sec_get(url):
     host=urlsplit(url).hostname
@@ -81,15 +81,10 @@ def company(ticker,ciks):
         info=t.get_info();out["info"]={k:clean(info.get(k)) for k in INFO_KEYS}
     except Exception as e:out["errors"]["info"]=type(e).__name__
     try:
-        h=t.history(period="6mo",interval="1d",auto_adjust=False,raise_errors=True)
+        h=t.history(period="5d",interval="1d",auto_adjust=False,raise_errors=True)
         if len(h):
             # Weight is based on quoted close, never adjusted total return.
             out["weight_price"]=num(h.Close.iloc[-1]);out["weight_price_at"]=str(h.index[-1])
-            adjusted=h.copy()
-            if "Adj Close" in h:
-                ratio=h["Adj Close"]/h.Close
-                for c in ("Open","High","Low","Close"):adjusted[c]=h[c]*ratio
-            out["technical"]=technical(adjusted)
         else:out["errors"]["history"]="EMPTY"
     except Exception as e:out["errors"]["history"]=type(e).__name__
     try:
@@ -128,5 +123,5 @@ def run_daily(db):
     events,event_status=collect_events(db,wide=True)
     ctx={"roster":tickers,"roster_meta":meta,"weights_complete":valid,"weight_method":"same-session quoted closing prices / sum; secondary membership must be verified","fred":macro_daily(),"event_sources":event_status,"events_saved":events}
     db.upsert("daily_context",[{"day":day,"captured_at":at,"payload":ctx}])
-    counts={k:sum(k in r and k not in r["errors"] for r in rows) for k in list(METHODS)+["sec_evidence","technical","info"]}
+    counts={k:sum(k in r and k not in r["errors"] for r in rows) for k in list(METHODS)+["sec_evidence","info"]}
     return {"tickers":len(rows),"coverage":counts,"weights_complete":valid,"roster_status":meta["status"],"events":events,"event_sources":event_status}
