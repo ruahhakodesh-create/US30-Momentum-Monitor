@@ -74,9 +74,22 @@ class MonitorTests(unittest.TestCase):
     @patch("monitor.market.FEEDS",{"bls":"https://www.bls.gov/feed/bls_latest.rss"})
     @patch("monitor.market.read_feed")
     def test_bls_mirror_fallback(self,read):
-        read.side_effect=[([],{"status":"HTTP_ERROR","http_status":403}),([],{"status":"NO_RECENT_ITEMS"})]
+        from monitor.common import now
+        read.side_effect=[([],{"status":"HTTP_ERROR","http_status":403}),([],{"status":"NO_RECENT_ITEMS","latest_published_at":now().isoformat()})]
         _,status=collect_events(Mock())
         self.assertEqual(status["bls"]["fallback"],"OFFICIAL_MIRROR")
         self.assertEqual(status["bls"]["primary"]["http_status"],403)
+
+
+    @patch("monitor.market.QUERIES",{})
+    @patch("monitor.market.FEEDS",{"bls":"https://www.bls.gov/feed/bls_latest.rss"})
+    @patch("monitor.market.read_feed")
+    def test_bls_stale_mirror_not_healthy(self,read):
+        read.side_effect=[([],{"status":"HTTP_ERROR","http_status":403}),
+                          ([],{"status":"NO_RECENT_ITEMS","latest_published_at":"2020-01-01T00:00:00Z"}),
+                          ([],{"status":"NO_RESULTS"})]
+        _,status=collect_events(Mock())
+        self.assertEqual(status["bls"]["status"],"DISCOVERY_FALLBACK")
+        self.assertNotIn(status["bls"]["status"],HEALTHY_SOURCE_STATES)
 
 if __name__=="__main__":unittest.main()
