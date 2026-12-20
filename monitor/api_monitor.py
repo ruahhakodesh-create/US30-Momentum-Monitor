@@ -19,7 +19,7 @@ INFO_KEYS=("longName","sector","industry","recommendationKey","recommendationMea
 EXTRA_QUERIES={
     "api_politics":"(US government OR White House OR Congress OR Treasury OR USTR OR China OR EU) (tariffs OR sanctions OR trade OR tax OR shutdown OR export controls OR policy)",
     "api_geopolitics":"(geopolitics OR military conflict OR shipping disruption OR sanctions OR energy supply) (global economy OR US companies)",
-    "api_macro_releases":"(site:bea.gov OR site:bls.gov OR site:census.gov OR site:federalreserve.gov OR site:home.treasury.gov) (GDP OR inflation OR retail sales OR jobs OR income OR spending OR rates OR economic release)",
+    "api_macro_releases":"(site:bea.gov OR site:bls.gov OR site:census.gov OR site:federalreserve.gov OR site:home.treasury.gov OR site:eia.gov OR site:ecb.europa.eu) (GDP OR inflation OR retail sales OR jobs OR income OR spending OR rates OR economic release)",
     "api_global":"(ECB OR Bank of Japan OR China economy OR OPEC OR global trade) (policy OR rates OR growth OR supply OR risk)"
 }
 
@@ -317,10 +317,11 @@ def collect_market(db):
                   "quotes":{symbol:quote},"event_sources":health,"event_count":events}}])
     return {"quote_status":quote.get("status"),"events":events,"event_sources":{k:v.get("status") for k,v in health.items()}}
 
-def collect_candidates(db):
+def collect_candidates(db,source_lags=None):
     cutoff=(now()-timedelta(days=3)).isoformat()
     rows=pages(db,"market_events",{"select":"id,published_at,first_seen,payload","published_at":"gte."+cutoff,"order":"published_at.desc,id.asc"})
     reviews=pages(db,"api_event_reviews",{"select":"event_key,status,payload,published_at,event_id","published_at":"gte."+cutoff,"order":"published_at.desc,event_key.asc"})
+    if source_lags is not None:source_lags.update(sources.first_seen_stats(rows))
     seen={r["event_key"] for r in reviews}; pending={}
     for r in rows:
         k=event_key(r)
@@ -709,6 +710,14 @@ def capture_pre_release_consensus(db,fund):
         if not re.search(r"employment situation|consumer price index|producer price index|gross domestic product|\bGDP\b|personal income and outlays|job openings",row["event"],re.I):continue
         k=digest({"event":row["event"],"scheduled_at":when.isoformat()})
         if k in attempts or any(v.get("release_key")==k for v in entries.values()):continue
+        def family(label):
+            for name,pattern in (("CPI",r"consumer price|\bCPI\b"),("PPI",r"producer price|\bPPI\b"),("JOBS",r"employment situation|nonfarm payroll"),("GDP",r"gross domestic product|\bGDP\b"),("PCE",r"personal income and outlays|\bPCE\b"),("JOLTS",r"job openings|\bJOLTS\b")):
+                if re.search(pattern,label,re.I):return name
+            return None
+        def matching_vendor(v):
+            try:return "pre_release_estimate" in v and abs((datetime.fromisoformat(v["scheduled_at"])-when).total_seconds())<=300 and family(row["event"]) is not None and family(v.get("event",""))==family(row["event"])
+            except (ValueError,TypeError,KeyError):return False
+        if any(matching_vendor(v) for v in calendar.get("vendor_events",[])):continue
         pending.append({"id":k,"event":row["event"],"scheduled_at":when.isoformat(),"official_schedule":row["source"]})
     pending=pending[:3]
     if not pending or float(db.rpc("monitor_api_remaining"))<.60:return
@@ -784,7 +793,9 @@ def run_monitor(db,mode,collect=True):
             if "macro_calendar" in report:report["macro_calendar"]["survey_expectations"]=len(fund.get("release_calendar",{}).get("survey_consensus",[]))
         prev=latest(db,"api_signals")
         if prev:mark_processed(db,prev["evidence"].get("processed_keys",[]))
-        pending,reviews=collect_candidates(db)
+        source_lags={}
+        pending,reviews=collect_candidates(db,source_lags)
+        report["source_detection_lags"]=source_lags
         report["source_review_counts"]=sources.source_review_stats(reviews)
         recent=merge_active(verified_context(reviews),prev)[:60]
         # Process up to 240 new items in short, fully validated batches.
