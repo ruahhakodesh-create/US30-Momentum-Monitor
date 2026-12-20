@@ -41,4 +41,28 @@ class ApiMonitorTests(unittest.TestCase):
         for row in a["assessments"][:20]:row.update(daily="UNKNOWN",combined="UNKNOWN",event_keys=[])
         with self.assertRaises(RuntimeError):validate_analysis(a,self.fund(),[{"event_key":"abc"}])
 
+
+
+
+class SearchFormattingTests(unittest.TestCase):
+    def test_search_prose_is_structured_in_separate_call(self):
+        from unittest.mock import patch, Mock
+        from monitor.api_monitor import api_request, LUNA
+        db=Mock()
+        db.call.side_effect=lambda method,path,**kwargs:"test-call" if method=="POST" else None
+        first=Mock(ok=True)
+        first.json.return_value={"status":"completed","usage":{"input_tokens":100,"output_tokens":30},
+            "output":[{"type":"web_search_call","action":{"sources":[{"url":"https://www.sec.gov/example"}]}},
+                      {"type":"message","content":[{"type":"output_text","text":"Here is the report: **fact** [citation]."}]}]}
+        second=Mock(ok=True)
+        second.json.return_value={"status":"completed","usage":{"input_tokens":100,"output_tokens":30},
+            "output":[{"type":"message","content":[{"type":"output_text","text":'{"ok":true}'}]}]}
+        with patch.dict("os.environ",{"OPENAI_API_KEY":"synthetic"}),patch("monitor.api_monitor.requests.post",side_effect=[first,second]) as post:
+            result,sources=api_request(db,LUNA,"test_search","Return JSON with ok.",{},1000,1)
+        self.assertEqual(result,{"ok":True})
+        self.assertEqual(sources,{"https://www.sec.gov/example"})
+        self.assertNotIn("text",post.call_args_list[0].kwargs["json"])
+        self.assertEqual(post.call_args_list[1].kwargs["json"]["text"]["format"]["type"],"json_object")
+        self.assertNotIn("tools",post.call_args_list[1].kwargs["json"])
+
 if __name__=="__main__":unittest.main()
