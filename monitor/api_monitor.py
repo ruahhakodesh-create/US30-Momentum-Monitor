@@ -62,7 +62,7 @@ def api_request(db,model,stage,instructions,data,max_output,search_calls=0):
     # Reserve conservatively before every paid call. Ambiguous failures retain reservation.
     ip,op=MODEL_RATES[model]
     body={"model":model,"store":False,"instructions":instructions,
-          "input":json.dumps(data,ensure_ascii=False,separators=(",",":")),
+          "input":"Zwróć jeden obiekt JSON zgodny z instrukcją. Poniżej dane wejściowe w formacie JSON:\n"+json.dumps(data,ensure_ascii=False,separators=(",",":")),
           "max_output_tokens":max_output,
           "reasoning":{"effort":"medium" if model==SOL else "low"},
           "text":{"format":{"type":"json_object"}}}
@@ -84,8 +84,21 @@ def api_request(db,model,stage,instructions,data,max_output,search_calls=0):
             headers={"Authorization":"Bearer "+os.environ["OPENAI_API_KEY"]},
             json=body,timeout=240)
         if not r.ok:
-            record("HTTP_"+str(r.status_code))
-            raise RuntimeError("OpenAI HTTP "+str(r.status_code))
+            # Keep diagnostics useful without logging the API key, input, or raw provider response.
+            try:
+                error=r.json().get("error") or {}
+            except ValueError:
+                error={}
+            fields={}
+            for key in ("code","type","param"):
+                v=error.get(key)
+                if isinstance(v,str) and re.fullmatch(r"[a-zA-Z0-9_.\[\]-]{1,120}",v):
+                    fields[key]=v
+            rid=r.headers.get("x-request-id","")
+            if re.fullmatch(r"[a-zA-Z0-9_-]{1,120}",rid):fields["request_id"]=rid
+            record("HTTP_"+str(r.status_code),{"provider_error":fields})
+            detail=" ".join(k+"="+v for k,v in fields.items() if k!="request_id")
+            raise RuntimeError(("OpenAI HTTP "+str(r.status_code)+" "+stage+" "+detail).strip())
         answer=r.json()
     except requests.RequestException:
         record("NETWORK_UNKNOWN")
