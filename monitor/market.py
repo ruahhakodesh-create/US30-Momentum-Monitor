@@ -69,7 +69,12 @@ def collect_events(db,wide=False):
         if name=="bls" and meta["status"] not in HEALTHY_SOURCE_STATES:
             primary=meta
             found,meta=read_feed("bls_mirror",BLS_MIRROR,at,wide,official=True)
-            if meta["status"] in HEALTHY_SOURCE_STATES:
+            mirror_recent=False
+            try:
+                mirror_date=pd.Timestamp(meta.get("latest_published_at"))
+                mirror_recent=not pd.isna(mirror_date) and pd.Timestamp(at)-mirror_date<=pd.Timedelta(days=14)
+            except (ValueError,TypeError):pass
+            if meta["status"] in HEALTHY_SOURCE_STATES and mirror_recent:
                 meta={**meta,"primary":primary,"fallback":"OFFICIAL_MIRROR"}
             else:
                 mirror=meta
