@@ -67,6 +67,9 @@ def api_request(db,model,stage,instructions,data,max_output,search_calls=0):
           "reasoning":{"effort":"medium" if model==SOL else "low"},
           "text":{"format":{"type":"json_object"}}}
     if search_calls:
+        # Web search rejects forced JSON response format; require JSON in the prompt and validate locally.
+        body.pop("text",None)
+        body["instructions"]+="\nReturn exactly one valid JSON object, without Markdown fences or surrounding prose."
         body.update({"tools":[{"type":"web_search","search_context_size":"low"}],
                      "tool_choice":"required","max_tool_calls":search_calls,
                      "include":["web_search_call.action.sources"]})
@@ -121,7 +124,12 @@ def api_request(db,model,stage,instructions,data,max_output,search_calls=0):
             for a in c.get("annotations") or []:
                 u=normalized_url(a.get("url"))
                 if u:sources.add(u)
-    result=json.loads("".join(chunks))
+    raw="".join(chunks).strip()
+    if search_calls:
+        # Accept a single JSON code fence, never arbitrary prose or partial objects.
+        fenced=re.fullmatch(r"```(?:json)?\s*(.*?)\s*```",raw,re.I|re.S)
+        if fenced:raw=fenced.group(1).strip()
+    result=json.loads(raw)
     if not isinstance(result,dict):raise RuntimeError("Expected JSON object")
     return result,sources
 
