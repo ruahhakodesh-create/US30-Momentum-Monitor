@@ -276,13 +276,28 @@ def merge_active(events,prev):
             by.setdefault(e["event_key"],e)
     return list(by.values())
 
-def collect_market(db):
+def collect_price_bars(db,symbol,at):
+    """Populate the green line with actual completed bars, independent of AI."""
     import yfinance as yf
+    import math
+    h=yf.Ticker(symbol).history(period="5d",interval="5m",auto_adjust=False,raise_errors=True)
+    quote=summarize_bars(h,at)
+    if h is not None and not h.empty:
+        rows=[]
+        for t,v in h["Close"].dropna().items():
+            end=t.to_pydatetime()+timedelta(minutes=5)
+            if end.tzinfo is None or end>at:continue
+            val=float(v)
+            if not math.isfinite(val) or val<=0:continue
+            rows.append({"symbol":symbol,"bar_end":end.isoformat(),"price":val,"captured_at":at.isoformat()})
+        for i in range(0,len(rows),200):db.upsert("api_price_bars",rows[i:i+200])
+        db.call("DELETE","api_price_bars",params={"bar_end":"lt."+(at-timedelta(days=30)).isoformat()})
+    return {k:quote[k] for k in ("status","bar_end","close","age_min") if k in quote}
+
+def collect_market(db):
     at=now();contracts=lead_contracts(at);symbol=contracts["YM=F"]
     try:
-        h=yf.Ticker(symbol).history(period="5d",interval="5m",auto_adjust=False,raise_errors=True)
-        quote=summarize_bars(h,at)
-        quote={k:quote[k] for k in ("status","bar_end","close","age_min") if k in quote}
+        quote=collect_price_bars(db,symbol,at)
     except Exception as e:quote={"status":type(e).__name__}
     events,health=collect_events(db)
     bucket=at.replace(minute=at.minute//5*5,second=0,microsecond=0).isoformat()
