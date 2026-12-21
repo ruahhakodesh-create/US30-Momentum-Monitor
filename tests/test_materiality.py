@@ -78,4 +78,48 @@ class MaterialityTests(unittest.TestCase):
         self.assertEqual(mark.call_args.args[1],["a"])
         self.assertEqual(self.state["materiality_gate"]["held_keys"],["a"])
         self.assertFalse(any(c.args[0]=="api_signals" for c in self.db.upsert.call_args_list))
+    def test_budget_recovery_reaches_gate_and_sol_with_0555_remaining(self):
+        # Reproduce the production failure: $0.555220 remaining, stale BLS
+        # calendar, earlier Sol reservation $0.50609, one unresolved blocker.
+        self.state={"activation":{"enabled":True},
+                    "materiality_gate":{"previous_id":"signal-1","blocking_keys":["c"],"held_keys":[]}}
+        fund={"day":m.now().astimezone(m.NY).date().isoformat(),"rows":[{"ticker":"AAPL","weight":1.0}]}
+        row={**self.block,"published_at":m.stamp(),"event_id":"id-c","payload":{**self.block["payload"],"source_type":"NEWS","feed":"test"}}
+        updated={**row,"status":"verified","payload":{**row["payload"],"verified_fact":"Material confirmed update","affected":["AAPL"]}}
+        verdict={"action":"ANALYZE","basis":"NEW_EVIDENCE","reason":"Material confirmed update","evidence_keys":["c"],"blocking_keys":[]}
+        self.db.rpc.return_value=.555220
+        self.db.get.return_value=[{"reserve_usd":.50609}]
+        with ExitStack() as st:
+            st.enter_context(patch.object(m,"get_fundamentals",return_value=fund))
+            st.enter_context(patch.object(m,"control",side_effect=lambda db,k:self.state.get(k)))
+            st.enter_context(patch.object(m,"set_control",side_effect=lambda db,k,v:self.state.update({k:v})))
+            st.enter_context(patch.object(m.sources,"state",return_value={"health":{"BLS":"STALE_MIRROR"},"entries":[]}))
+            st.enter_context(patch.object(m,"latest",side_effect=lambda db,table,*a: self.prev if table=="api_signals" else {"summary":{"feed_health":{"x":"OK"}}} if table=="api_monitor_runs" else None))
+            st.enter_context(patch.object(m,"collect_candidates",return_value=([],[row])))
+            st.enter_context(patch.object(m,"resolve_verified_groups",side_effect=lambda db,rs:rs))
+            st.enter_context(patch.object(m,"save_reviews"))
+            st.enter_context(patch.object(m,"mark_processed"))
+            st.enter_context(patch.object(m.sources,"official_direct_evidence",return_value=[]))
+            verify=st.enter_context(patch.object(m,"verify_batch",return_value=[updated]))
+            gate=st.enter_context(patch.object(m,"api_request",return_value=(verdict,set())))
+            sol=st.enter_context(patch.object(m,"analyze",return_value={"id":"signal-2","direction":"UP","evidence":{"processed_keys":["c"]}}))
+            st.enter_context(patch.object(m,"verify_roster",return_value={}))
+            status,report=m.run_monitor(self.db,"market",collect=False)
+        self.assertEqual(report.get("analysis"),"COMPLETED",report)
+        self.assertEqual(report.get("macro_budget_reserve"),0)
+        self.assertEqual(verify.call_args.args[1][0]["event_key"],"c")
+        self.assertTrue(verify.call_args.args[1][0]["payload"]["blocker_retry"])
+        self.assertEqual(gate.call_args.args[2],"materiality_gate")
+        sol.assert_called_once()
+    def test_reserve_protects_sol_but_not_entire_luna_budget(self):
+        self.assertAlmostEqual(m.protected_budget(m.LUNA,.6,False),.5)
+        self.assertAlmostEqual(m.protected_budget(m.SOL,.6,False),.6)
+        self.assertEqual(m.protected_budget(m.LUNA,0,False),0)
+        self.assertEqual(m.protected_budget(m.SOL,.6,True),0)
+    def test_hard_budget_rejection_never_contacts_provider(self):
+        self.db.call.return_value=None
+        with patch.object(m.requests,"post") as post:
+            with self.assertRaisesRegex(RuntimeError,"API budget exhausted"):
+                m.api_request(self.db,m.LUNA,"test","JSON",{},100)
+            post.assert_not_called()
 if __name__=="__main__":unittest.main()
