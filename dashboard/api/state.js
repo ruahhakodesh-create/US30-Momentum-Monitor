@@ -21,12 +21,13 @@ module.exports=async function handler(req,res) {
   try {
     const since=new Date(Date.now()-3*86400000).toISOString();
     const sigFields='id,asof,direction,strength,risk,headline,reason,sources';
-    const [quotes,signals,prior,lastRun,collector]=await Promise.all([
+    const [quotes,signals,prior,lastRun,collector,macro]=await Promise.all([
       query('api_dashboard_quotes',{select:'captured_at,symbol,bar_end,price,status',captured_at:'gte.'+since,order:'captured_at.desc',limit:'1000'}),
       query('api_signals',{select:sigFields,asof:'gte.'+since,order:'asof.desc',limit:'1000'}),
       query('api_signals',{select:sigFields,asof:'lt.'+since,order:'asof.desc',limit:'1'}),
       query('api_monitor_runs',{select:'captured_at,status,summary',order:'captured_at.desc',limit:'1'}),
-      query('collector_runs',{select:'captured_at,status,mode',order:'captured_at.desc',limit:'1'})
+      query('collector_runs',{select:'captured_at,status,mode,summary',order:'captured_at.desc',limit:'1'}),
+      query('api_monitor_control',{select:'key,payload',key:'in.(macro_release_watch,macro_watch_calendar)',limit:'2'})
     ]);
     const seen=new Set(), series=[];
     for (const q of quotes) {
@@ -38,10 +39,14 @@ module.exports=async function handler(req,res) {
     series.sort((a,b)=>a.t-b.t);
     const all=[...prior,...signals].sort((a,b)=>Date.parse(a.asof)-Date.parse(b.asof));
     const s=lastRun[0]?.summary || {};
+    const watch=macro.find(x=>x.key==='macro_release_watch')?.payload||{};
+    const cal=macro.find(x=>x.key==='macro_watch_calendar')?.payload||{};
+    const upcoming=(cal.entries||[]).filter(x=>Date.parse(x.scheduled_at)>Date.now()).sort((a,b)=>Date.parse(a.scheduled_at)-Date.parse(b.scheduled_at)).slice(0,4).map(x=>({event:x.event,scheduled_at:x.scheduled_at,source:x.source}));
     return res.status(200).json({quotes:series,signals:all,latestQuote:quotes[0] || null,
       run:lastRun[0]?{at:lastRun[0].captured_at,status:lastRun[0].status,analysis:s.analysis||null,
-        unreviewed:s.unreviewed||0,pending:s.verification_pending||0,unverified:s.unverified||0,pendingGroups:s.pending_groups??null,highPriority:s.high_priority_groups??null,budgetDeferred:!!s.budget_deferred}:null,
-      collector:collector[0]||null,serverTime:new Date().toISOString()});
+        unreviewed:s.unreviewed||0,pending:s.verification_pending||0,unverified:s.unverified||0,pendingGroups:s.pending_groups??null,highPriority:s.high_priority_groups??null,budgetDeferred:!!s.budget_deferred,macroReserve:s.macro_budget_reserve||0,error:s.error||null}:null,
+      collector:collector[0]?{captured_at:collector[0].captured_at,status:collector[0].status,mode:collector[0].mode}:null,
+      macro:{calendarAt:cal.at||null,calendarHealth:cal.health||{},upcoming,watch:{target:watch.target||null,status:watch.status||null,events:watch.events||0,completed_at:watch.completed_at||null}},serverTime:new Date().toISOString()});
   } catch {
     return res.status(503).json({error:'DATABASE'});
   }
