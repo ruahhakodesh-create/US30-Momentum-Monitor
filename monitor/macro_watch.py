@@ -176,6 +176,35 @@ def eia_calendar(at,group):
             r["reference_week"]=ref.isoformat();rows.append(r)
     return rows,"OK"
 
+def fed_calendar(at):
+    html,status=get(FED_CAL)
+    if not html:return [],status
+    soup=plain(html);rows=[];valid=0
+    local=at.astimezone(NY)
+    # Calendar has day headings (e.g. Wed12/30); read only the content
+    # until the next heading. Do not infer a meeting date from an old statement.
+    for h in soup.find_all(["h3","h4","h5"]):
+        m=re.fullmatch(r"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s*(\d{1,2})/(\d{1,2})"," ".join(h.stripped_strings),re.I)
+        if not m:continue
+        try:day=date(local.year,int(m.group(1)),int(m.group(2)))
+        except ValueError:continue
+        if abs((day-local.date()).days)>45:continue
+        valid+=1
+        texts=[]
+        for node in h.find_all_next(["h3","h4","h5","p","div"]):
+            if node.name in ("h3","h4","h5") and re.fullmatch(r"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s*\d{1,2}/\d{1,2}"," ".join(node.stripped_strings),re.I):break
+            if node.name=="div" and node.find(["h3","h4","h5","p","div"]):continue
+            t=" ".join(node.stripped_strings)
+            if t and len(t)<800:texts.append(t)
+            if len(texts)>100:break
+        joined=" ".join(texts)
+        if re.search(r"FOMC (?:Minutes|Meeting|Statement)|Federal Open Market Committee",joined,re.I) and re.search(r"2:00\s*p\.?m\.?",joined,re.I):
+            rows.append(calendar_row("FED","FOMC statement/minutes",event_at(day,"14:00"),FED_CAL))
+    # A parsed listing may omit future months. If today has no row, keep
+    # conservative fallback for Fed; other calendars are explicit schedules.
+    if not rows:return [],"UNPARSED_OR_NO_FOMC"
+    return rows,"OK"
+
 def calendar(db,at,refresh=False):
     prior=sources.state(db,CAL_KEY)
     try:
@@ -183,9 +212,9 @@ def calendar(db,at,refresh=False):
         if not refresh and 0<=age<4*3600:return prior
     except (KeyError,ValueError,TypeError):pass
     funcs={"BLS":bls_calendar,"BEA":bea_calendar,"CENSUS":census_calendar,
-           "EIA_OIL":lambda t:eia_calendar(t,"EIA_OIL"),"EIA_GAS":lambda t:eia_calendar(t,"EIA_GAS")}
+           "EIA_OIL":lambda t:eia_calendar(t,"EIA_OIL"),"EIA_GAS":lambda t:eia_calendar(t,"EIA_GAS"),"FED":fed_calendar}
     rows=[];health={}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
         futures={k:pool.submit(f,at) for k,f in funcs.items()}
         for k,f in futures.items():
             try:items,status=f.result()
@@ -215,7 +244,7 @@ def window(at,cal):
             fallback.extend("BLS_"+k for k in (("CPI","PPI","JOBS","ECI","PRODUCTIVITY") if slot=="08:30" else ("JOLTS",)))
         if health.get("BEA")!="OK" and slot=="08:30":fallback.append("BEA")
         if health.get("CENSUS")!="OK":fallback.append("CENSUS")
-    if slot=="14:00":fallback.append("FED")
+    if slot=="14:00" and health.get("FED")!="OK":fallback.append("FED")
     if slot in ("10:30","12:00") and loc.weekday() in (0,1,2,3,4):
         # If publisher calendar inaccessible, allow the two holiday/normal
         # windows but only admit an actually current observation.
@@ -326,8 +355,8 @@ def probe(group,target,scheduled,at):
     return [],"UNSUPPORTED"
 
 def as_event(group,doc,target,at,scheduled):
-    # Same reference period/source is idempotent across retries. A revised
-    # report with a different payload is distinct; same release is not.
+    # Same reference period/source is idempotent across retries. Ordinary
+    # BLS API revisions have their own distinct transition identifiers.
     uid=hashlib.sha256(json.dumps([group,doc["url"],doc.get("reference_period"),doc.get("publication_time"),doc["title"]],sort_keys=True).encode()).hexdigest()
     published=doc.get("publication_time") or at.isoformat()
     evidence={**doc,"group":group,"scheduled_at":target.isoformat(),"schedule_source":scheduled.get("source"),
@@ -375,8 +404,10 @@ def watch(db,at=None,wait=True):
                     e=as_event(g,doc,target,observed,groups[g]);events[e["id"]]=e
                 if docs:pending.discard(g)
         # Store immediately, before any paid analysis or remaining retries.
-        if events:sources.upsert_events(db,list(events.values()))
-        if not wait or now()>=until or not pending:break
+        if events:
+            sources.upsert_events(db,list(events.values()))
+            until=min(until,now()+timedelta(seconds=30))
+        if events or not wait or now()>=until or not pending:break
         clock.sleep(min(20,max(0,(until-now()).total_seconds())))
     result.update(status="CAPTURED" if events else "NO_CURRENT_RELEASE",events=len(events),event_ids=list(events),completed_at=stamp())
     sources.put(db,KEY,result)
