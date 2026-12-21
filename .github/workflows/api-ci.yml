@@ -1,7 +1,7 @@
 name: US30 API code tests
 on:
   push:
-    branches: [main]
+    branches: [main, chart-session-axis]
     paths:
       - 'monitor/**'
       - 'tests/**'
@@ -28,3 +28,5 @@ jobs:
         run: |
           python -c "from pathlib import Path; s=Path('dashboard/index.html').read_text(); Path('/tmp/us30-ui.js').write_text(s.split('<script>')[1].split('</script>')[0])"
           node --check /tmp/us30-ui.js
+
+      - run: node tests/test_dashboard_axis.cjs
