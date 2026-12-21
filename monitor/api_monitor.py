@@ -12,6 +12,9 @@ LUNA="gpt-6-luna"
 SOL="gpt-6.2-sol"
 MODEL_RATES={LUNA:(0.1,0.5),SOL:(2,10)}
 VERSION="api_information_v1"
+# Process-local policy; the database RPC still enforces the real hard caps.
+MACRO_RESERVE=0.0
+MACRO_PRIORITY=False
 DIRS=("UP","DOWN","NEUTRAL","UNKNOWN")
 SCORE={"UP":1,"DOWN":-1,"NEUTRAL":0}
 FUND_KEYS=("info","eps_trend","eps_revisions","earnings_estimate","revenue_estimate","earnings_history","recommendations","price_targets","calendar","sec_evidence")
@@ -80,6 +83,9 @@ def api_request(db,model,stage,instructions,data,max_output,search_calls=0):
     input_bound=len(json.dumps(body,ensure_ascii=False).encode())+4000+search_calls*25000
     reserve=round(input_bound*ip/1e6+max_output*op/1e6+search_calls*.01+.005,5)
     if reserve>1:raise RuntimeError("API request exceeds per-call budget")
+    if MACRO_RESERVE and not MACRO_PRIORITY:
+        if float(db.rpc("monitor_api_remaining")) < MACRO_RESERVE+reserve:
+            raise RuntimeError("API budget reserved for scheduled macro release")
     call_id=db.call("POST","rpc/monitor_reserve_api",json={"p_stage":stage,"p_model":model,"p_reserve":reserve})
     if not isinstance(call_id,str) or not call_id:raise RuntimeError("API budget exhausted")
     def record(status,usage=None,cost=None):
@@ -764,6 +770,8 @@ def capture_pre_release_consensus(db,fund):
         pass
 
 def run_monitor(db,mode,collect=True):
+    global MACRO_RESERVE, MACRO_PRIORITY
+    MACRO_RESERVE=0.0;MACRO_PRIORITY=False
     rid=os.getenv("GITHUB_RUN_ID",str(uuid.uuid4()))+"-"+os.getenv("GITHUB_RUN_ATTEMPT","1")+"-"+mode+("-"+str(uuid.uuid4())[:8] if not collect else "")
     report={}; status="OK"
     try:
@@ -820,6 +828,10 @@ def run_monitor(db,mode,collect=True):
             report["analysis"]="DISABLED_UNTIL_MANUAL_ALL"
             db.upsert("api_monitor_runs",[{"id":rid,"captured_at":stamp(),"status":"PAUSED","summary":clean(report)}])
             return "PAUSED",report
+        MACRO_RESERVE=macro_watch.reserved_budget(sources.state(db,macro_watch.CAL_KEY),now())
+        report["macro_budget_reserve"]=MACRO_RESERVE
+        # A macro-only run is allowed to use the reserved capacity.
+        MACRO_PRIORITY=fast_only
         if collect:
             capture_pre_release_consensus(db,fund)
             if "macro_calendar" in report:report["macro_calendar"]["survey_expectations"]=len(fund.get("release_calendar",{}).get("survey_consensus",[]))
@@ -837,7 +849,8 @@ def run_monitor(db,mode,collect=True):
         urgent_rows=[{**r,"status":"candidate","payload":{**r["payload"],"priority":"H","triage_version":1,"group_key":r["event_key"]},"updated_at":stamp()} for r in urgent]
         if urgent_rows:save_reviews(db,urgent_rows);reviews.extend(urgent_rows)
         pending=[r for r in pending if r["event_key"] not in urgent_keys]
-        priority_cycle=fast_only or bool(urgent_rows) or any(r["status"]=="candidate" and macro_watch.direct_evidence(r) for r in reviews)
+        priority_cycle=fast_only or bool(urgent_rows) or any(r["status"] in ("candidate","verified") and macro_watch.direct_evidence(r) for r in reviews)
+        MACRO_PRIORITY=priority_cycle
         classified=0
         if not priority_cycle:
             for start in range(0,min(len(pending),CLASSIFY_PER_RUN),CLASSIFY_BATCH):
@@ -867,9 +880,12 @@ def run_monitor(db,mode,collect=True):
         verify_limit=0 if initial_ready else 6
         budget_deferred=False
         recent_cost=db.get("api_calls",{"stage":"eq.analysis","status":"eq.COMPLETED","order":"created_at.desc","limit":"1","select":"reserve_usd"})
-        analysis_headroom=min(.8,max(.35,float(recent_cost[0]["reserve_usd"])*1.10)) if recent_cost else .45
+        analysis_headroom=min(.8,max(.35,float(recent_cost[0]["reserve_usd"])*1.03)) if recent_cost else .45
         for start in range(0,min(len(representatives),verify_limit),3):
-            if float(db.rpc("monitor_api_remaining")) < analysis_headroom+.09:
+            batch=representatives[start:start+3]
+            direct_batch=all(macro_watch.direct_evidence(r) for r in batch)
+            headroom=analysis_headroom+(.025 if direct_batch else .09)+(0 if MACRO_PRIORITY else MACRO_RESERVE)
+            if float(db.rpc("monitor_api_remaining")) < headroom:
                 budget_deferred=True
                 break
             try:
@@ -889,6 +905,8 @@ def run_monitor(db,mode,collect=True):
                   "unconfirmed_high_priority":[{"title":str(r["payload"].get("title") or "")[:200],"theme":r["payload"].get("theme")} for r in high[:40]],
                   "note":"Unconfirmed headlines are NOT evidence. The signal cannot be considered fully verified when important facts or sources remain unresolved."}
         new=[r for r in reviews if r["status"]=="verified"]
+        if fast_only and not any(macro_watch.direct_evidence(r) for r in new):
+            new=[]
         report.update({"unreviewed":unreviewed,"verification_pending":sum(r["status"]=="candidate" for r in reviews),
                        "verification_errors":verification_errors,"pending_groups":len(outstanding),"high_priority_groups":len(high),"budget_deferred":budget_deferred,
                        "unverified":sum(r["status"]=="unverified" for r in reviews),"new_verified":len(new)})
@@ -896,7 +914,7 @@ def run_monitor(db,mode,collect=True):
             status="BACKLOG"
         if budget_deferred:status="BUDGET_LIMIT"
         if verification_errors:
-            status="BUDGET_LIMIT" if "API budget exhausted" in verification_errors[0] else "ERROR"
+            status="BUDGET_LIMIT" if verification_errors[0].startswith(("API budget exhausted","API budget reserved")) else "ERROR"
         values=fundamental_values(fund);fp=digest(values)
         ctl=control(db,"fundamentals")
         # Preserve the last observed FMP baseline across temporary entitlement or transport gaps.
@@ -938,9 +956,10 @@ def run_monitor(db,mode,collect=True):
         else:report["analysis"]="NO_NEW_MATERIAL_INFORMATION"
         if status=="OK" and (report["unverified"] or any(v not in HEALTHY_SOURCE_STATES for v in health.values())):status="PARTIAL"
     except Exception as e:
-        status="BUDGET_LIMIT" if isinstance(e,RuntimeError) and str(e)=="API budget exhausted" else "ERROR"
+        status="BUDGET_LIMIT" if isinstance(e,RuntimeError) and str(e) in ("API budget exhausted","API budget reserved for scheduled macro release") else "ERROR"
         report["error"]=str(e)[:180] if isinstance(e,RuntimeError) else type(e).__name__
         # RuntimeError strings are internal fixed messages only; do not dump HTTP responses.
+    MACRO_RESERVE=0.0;MACRO_PRIORITY=False
     db.upsert("api_monitor_runs",[{"id":rid,"captured_at":stamp(),"status":status,"summary":clean(report)}])
     print("API monitor:",status,report.get("analysis",""),report.get("error",""),flush=True)
     return status,report
