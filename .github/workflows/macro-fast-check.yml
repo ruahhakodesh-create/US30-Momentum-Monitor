@@ -1,0 +1,22 @@
+name: US30 fast macro validation
+on:
+  push:
+    branches: [fast-macro-release]
+    paths: ['.github/workflows/macro-fast-check.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m compileall -q monitor tests
+      - run: python -m unittest discover -s tests -v
+      - run: python -m monitor.macro_watch --probe
