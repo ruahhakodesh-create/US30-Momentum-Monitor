@@ -70,6 +70,13 @@ def protected_budget(model,reserve,priority):
     if priority:return 0.0
     return max(0.0, reserve-(.10 if model==LUNA else 0.0))
 
+def budget_error(exc):
+    return isinstance(exc,RuntimeError) and str(exc).startswith(("API budget exhausted","API budget reserved","API stage budget exhausted"))
+
+def stage_remaining(db,stage,model=LUNA):
+    # The DB enforces both global caps and the independent stage allowance.
+    return float(db.call("POST","rpc/monitor_api_stage_remaining",json={"p_stage":stage,"p_model":model}))
+
 def api_request(db,model,stage,instructions,data,max_output,search_calls=0):
     # Reserve conservatively before every paid call. Ambiguous failures retain reservation.
     ip,op=MODEL_RATES[model]
@@ -89,12 +96,20 @@ def api_request(db,model,stage,instructions,data,max_output,search_calls=0):
     # not a provider-enforced billing cap. Charge failed/unknown calls at reserved amount.
     input_bound=len(json.dumps(body,ensure_ascii=False).encode())+4000+search_calls*25000
     reserve=round(input_bound*ip/1e6+max_output*op/1e6+search_calls*.01+.005,5)
+    if search_calls:
+        # Keep room for the mandatory JSON extraction before paying for search.
+        # The collector lock serializes the calls; the first cost settlement
+        # releases this allowance and extraction obtains its own reservation.
+        # A failed/unknown search conservatively retains the joint reserve.
+        format_input=input_bound-search_calls*25000+8*max_output+12000
+        reserve=round(reserve+format_input*MODEL_RATES[LUNA][0]/1e6+max(5000,max_output)*MODEL_RATES[LUNA][1]/1e6+.005,5)
     if reserve>1:raise RuntimeError("API request exceeds per-call budget")
     protected=protected_budget(model,MACRO_RESERVE,MACRO_PRIORITY)
     if protected and float(db.rpc("monitor_api_remaining")) < protected+reserve:
         raise RuntimeError("API budget reserved for scheduled macro release")
     call_id=db.call("POST","rpc/monitor_reserve_api",json={"p_stage":stage,"p_model":model,"p_reserve":reserve})
-    if not isinstance(call_id,str) or not call_id:raise RuntimeError("API budget exhausted")
+    if not isinstance(call_id,str) or not call_id:
+        raise RuntimeError("API budget exhausted (global or stage allowance: "+stage+")")
     def record(status,usage=None,cost=None):
         db.call("PATCH","api_calls",params={"id":"eq."+call_id},json={"status":status,"usage":usage,"cost_usd":cost})
     try:
@@ -566,7 +581,7 @@ def verify_batch(db,batch,recent,fund,_direct=None,_try_exa=True):
                 unresolved=[r for r in batch if r["event_key"] not in done]
                 if not unresolved:return verified_exa
                 return verified_exa+verify_batch(db,unresolved,verified_context(verified_exa)+recent,fund,{r["event_key"]:[] for r in unresolved},False)
-        result,urls=api_request(db,LUNA,"verify",prompt+"\nZapisane oczekiwania porównuj tylko przy zgodnej dacie publikacji, okresie, jednostce i metodzie. Wynik potwierdzaj w oryginalnym źródle.",{"events":batch,"pre_release_context":macro,"already_verified":recent,"asof":stamp()},4000,search_calls=4)
+        result,urls=api_request(db,LUNA,"verify",prompt+"\nZapisane oczekiwania porównuj tylko przy zgodnej dacie publikacji, okresie, jednostce i metodzie. Wynik potwierdzaj w oryginalnym źródle.",{"events":batch,"pre_release_context":macro,"already_verified":recent,"asof":stamp()},4000,search_calls=2 if len(batch)>1 or any(r["payload"].get("priority")=="H" for r in batch) else 1)
     items=result.get("items") or []; by={i.get("event_key"):i for i in items}
     if len(items)!=len(batch) or set(by)!={r["event_key"] for r in batch}:raise RuntimeError("Incomplete verification")
     out=[]
@@ -843,9 +858,12 @@ def capture_pre_release_consensus(db,fund):
             entries[digest({"id":base["id"],"indicator":rec["indicator"],"unit":rec["unit"],"period":rec["reference_period"]})]=rec
         sources.put(db,key,{"entries":entries,"attempts":attempts})
         calendar["survey_consensus"]=sorted(entries.values(),key=lambda x:x["scheduled_at"])[-20:]
-    except (RuntimeError,ValueError,TypeError):
-        # Optional fallback, not an outage of the market collector.
-        pass
+    except (RuntimeError,ValueError,TypeError) as exc:
+        # A stage-budget denial is not an attempted search. Do not lose the
+        # opportunity to collect an actual pre-release consensus later.
+        if budget_error(exc):
+            for item in pending:attempts.pop(item["id"],None)
+            sources.put(db,key,{"entries":entries,"attempts":attempts})
 
 def materiality_gate(db,fund,prev,active,new,reviews,delta,fp,coverage):
     """Reuse a decision on unchanged evidence; do not generate a signal."""
@@ -984,9 +1002,6 @@ def run_monitor(db,mode,collect=True):
         report["macro_budget_reserve"]=MACRO_RESERVE
         # A macro-only run is allowed to use the reserved capacity.
         MACRO_PRIORITY=fast_only
-        if collect:
-            capture_pre_release_consensus(db,fund)
-            if "macro_calendar" in report:report["macro_calendar"]["survey_expectations"]=len(fund.get("release_calendar",{}).get("survey_consensus",[]))
         prev=latest(db,"api_signals")
         if prev:mark_processed(db,prev["evidence"].get("processed_keys",[]))
         source_lags={}
@@ -1001,19 +1016,31 @@ def run_monitor(db,mode,collect=True):
         urgent_rows=[{**r,"status":"candidate","payload":{**r["payload"],"priority":"H","triage_version":1,"group_key":r["event_key"]},"updated_at":stamp()} for r in urgent]
         if urgent_rows:save_reviews(db,urgent_rows);reviews.extend(urgent_rows)
         pending=[r for r in pending if r["event_key"] not in urgent_keys]
-        priority_cycle=fast_only or bool(urgent_rows) or any(r["status"] in ("candidate","verified") and macro_watch.direct_evidence(r) for r in reviews)
         # Old unprocessed releases must not consume the reserve for a new one.
         def recent_macro(r):
             docs=macro_watch.direct_evidence(r)
             if not docs:return False
             try:return timedelta(0)<=now()-datetime.fromisoformat(docs[0]["observed_at"])<=timedelta(minutes=45)
             except (ValueError,TypeError,KeyError):return False
-        MACRO_PRIORITY=fast_only or any(r["status"] in ("candidate","verified") and recent_macro(r) for r in reviews)
+        fresh_macro=any(r["status"] in ("candidate","verified") and recent_macro(r) for r in reviews)
+        priority_cycle=fast_only or bool(urgent_rows) or fresh_macro
+        MACRO_PRIORITY=fast_only or fresh_macro
+        current_gate=control(db,"materiality_gate") or {}
+        pending_analysis=(current_gate.get("previous_id")==((prev or {}).get("id"))
+                          and (current_gate.get("verdict") or {}).get("action")=="ANALYZE"
+                          and int(current_gate.get("sol_attempts",0))<2)
+        decision_first=pending_analysis and not priority_cycle
+        budget_deferred=False
+        budget_errors=[]
         classified=0
-        if not priority_cycle:
+        if not priority_cycle and not decision_first:
             for start in range(0,min(len(pending),CLASSIFY_PER_RUN),CLASSIFY_BATCH):
                 batch=pending[start:start+CLASSIFY_BATCH]
-                reviews.extend(classify(db,batch,recent));classified+=len(batch)
+                try:
+                    reviews.extend(classify(db,batch,recent));classified+=len(batch)
+                except RuntimeError as exc:
+                    if not budget_error(exc):raise
+                    budget_deferred=True;budget_errors.append(str(exc));break
         unreviewed=max(0,len(pending)-classified)
         # One retry of an earlier unverified SEC event when original exhibits exist.
         for k,r in enumerate(reviews):
@@ -1035,39 +1062,51 @@ def run_monitor(db,mode,collect=True):
                 replacement={**r,"status":"candidate","payload":{**r["payload"],"blocker_retry":True,"priority":"H","triage_version":1,"group_key":r["event_key"]},"updated_at":stamp()}
                 save_reviews(db,[replacement]);reviews=[replacement if x["event_key"]==r["event_key"] else x for x in reviews]
         candidates=[r for r in reviews if r["status"]=="candidate"]
-        triaged=candidates if priority_cycle else triage_candidates(db,candidates,recent,fund)
+        triaged=candidates
+        if not priority_cycle and not decision_first:
+            try:triaged=triage_candidates(db,candidates,recent,fund)
+            except RuntimeError as exc:
+                if not budget_error(exc):raise
+                budget_deferred=True;budget_errors.append(str(exc))
         changed_reviews={r["event_key"]:r for r in triaged}
         reviews=[changed_reviews.get(r["event_key"],r) for r in reviews]
         reviews=resolve_verified_groups(db,reviews)
         candidates=[r for r in reviews if r["status"]=="candidate"]
         representatives=candidate_representatives(candidates)
         if priority_cycle:representatives=[r for r in representatives if macro_watch.direct_evidence(r)]
-        representatives.sort(key=lambda r:(not bool(macro_watch.direct_evidence(r)),r["event_key"] not in tracked,not bool(sec_direct_evidence(r,fund) or bls.direct_evidence(r)),r["payload"].get("priority")!="H",r["payload"].get("source_type")!="OFFICIAL"))
+        # Never pay for untriaged backlog; preserve its pending status.
+        else:representatives=[r for r in representatives if r["payload"].get("triage_version")==1]
+        def has_direct(r):
+            return bool(sec_direct_evidence(r,fund) or macro_watch.direct_evidence(r) or bls.direct_evidence(r) or sources.official_direct_evidence(r))
+        representatives.sort(key=lambda r:(not bool(macro_watch.direct_evidence(r)),r["event_key"] not in tracked,not has_direct(r),r["payload"].get("priority")!="H",r["payload"].get("source_type")!="OFFICIAL"))
         updates={}
         verification_errors=[]
-        # Bootstrap once from actual verified evidence; do not spend the
-        # remaining daily budget verifying every lower-priority headline first.
-        # Subsequent executions continue the unresolved queue.
+        # One small prioritized batch, then the materiality decision. Do not
+        # consume another search batch while a full assessment is waiting.
         initial_ready=not priority_cycle and not prev and unreviewed==0 and bool(verified_context(reviews))
-        verify_limit=0 if initial_ready else 6
-        budget_deferred=False
-        remaining_before_verify=float(db.rpc("monitor_api_remaining"))
-        # Do not reserve an entire future Sol call before verifying whether
-        # any evidence warrants one. Under a tight budget, review at most one
-        # group batch per cycle; every paid request still uses the DB cap.
-        if remaining_before_verify<.65:verify_limit=min(verify_limit,3)
-        for start in range(0,min(len(representatives),verify_limit),3):
-            batch=representatives[start:start+3]
-            direct_batch=all(sec_direct_evidence(r,fund) or macro_watch.direct_evidence(r) or bls.direct_evidence(r) or sources.official_direct_evidence(r) for r in batch)
-            headroom=(.025 if direct_batch else .09)+protected_budget(LUNA,MACRO_RESERVE,MACRO_PRIORITY)
-            if float(db.rpc("monitor_api_remaining")) < headroom:
+        verify_limit=0 if initial_ready or decision_first else 2
+        for start in range(0,min(len(representatives),verify_limit),2):
+            direct_batch=has_direct(representatives[start])
+            batch=[r for r in representatives[start:] if has_direct(r)==direct_batch][:2]
+            if not direct_batch:batch=batch[:1]
+            # Check before any optional external search, including Exa.
+            # Native fallback may still be denied; leave the row pending.
+            stage="verify_primary" if direct_batch else "verify_exa"
+            allowance=stage_remaining(db,stage)
+            headroom=.012
+            if allowance < headroom or float(db.rpc("monitor_api_remaining")) < headroom+protected_budget(LUNA,MACRO_RESERVE,MACRO_PRIORITY):
                 budget_deferred=True
+                budget_errors.append("API stage budget exhausted: verification")
                 break
             try:
                 verified=verify_batch(db,batch,recent,fund)
             except (ValueError,RuntimeError) as e:
                 # Preserve candidate status for retry. A failed parse is not a negative news assessment.
                 verification_errors.append(str(e)[:160])
+                if budget_error(e):
+                    budget_deferred=True
+                    _,persisted_reviews=collect_candidates(db,{})
+                    updates.update({r["event_key"]:r for r in persisted_reviews if r["status"] in ("verified","processed","duplicate","irrelevant","unverified")})
                 break
             updates.update({r["event_key"]:r for r in verified})
             recent=verified_context(verified)+recent
@@ -1083,13 +1122,13 @@ def run_monitor(db,mode,collect=True):
         if fast_only and not any(macro_watch.direct_evidence(r) for r in new):
             new=[]
         report.update({"unreviewed":unreviewed,"verification_pending":sum(r["status"]=="candidate" for r in reviews),
-                       "verification_errors":verification_errors,"pending_groups":len(outstanding),"high_priority_groups":len(high),"budget_deferred":budget_deferred,
+                       "verification_errors":verification_errors,"pending_groups":len(outstanding),"high_priority_groups":len(high),"budget_deferred":budget_deferred,"budget_stage_errors":budget_errors,
                        "unverified":sum(r["status"]=="unverified" for r in reviews),"new_verified":len(new)})
         if report["unreviewed"] or report["verification_pending"]:
             status="BACKLOG"
         if budget_deferred:status="BUDGET_LIMIT"
         if verification_errors:
-            status="BUDGET_LIMIT" if verification_errors[0].startswith(("API budget exhausted","API budget reserved")) else "ERROR"
+            status="BUDGET_LIMIT" if budget_error(RuntimeError(verification_errors[0])) else "ERROR"
         values=fundamental_values(fund);fp=digest(values)
         ctl=control(db,"fundamentals")
         # Preserve the last observed FMP baseline across temporary entitlement or transport gaps.
@@ -1105,18 +1144,27 @@ def run_monitor(db,mode,collect=True):
             if saved_filter and saved_filter.get("hash")==fp:
                 verdict=saved_filter["verdict"]
             else:
-                verdict,_=api_request(db,LUNA,"fundamental_filter",
-               'Oceń wyłącznie czy porównywalne zmiany oczekiwań, rekomendacji, wyników lub nowych dokumentów SEC mogą materialnie zmienić ważone tło DJIA. Pomijaj szum, nowe źródło bez wcześniejszego porównywalnego pomiaru, niedostępność źródła i zmianę okresu bez porównywalności; wątpliwe materialne kieruj do analizy. Nie wydawaj sygnału. JSON {"material":true/false,"reason":"..."}',
-               {"changes":delta,"weights":{x["ticker"]:x["weight"] for x in fund["rows"]}},1500)
-            if not isinstance(verdict.get("material"),bool):raise RuntimeError("Invalid fundamental filter")
-            set_control(db,"fundamental_filter",{"hash":fp,"verdict":verdict})
-            material_delta=verdict["material"]
-            if not material_delta:set_control(db,"fundamentals",{"hash":fp,"values":values})
+                try:
+                    verdict,_=api_request(db,LUNA,"fundamental_filter",
+                   'Oceń wyłącznie czy porównywalne zmiany oczekiwań, rekomendacji, wyników lub nowych dokumentów SEC mogą materialnie zmienić ważone tło DJIA. Pomijaj szum, nowe źródło bez wcześniejszego porównywalnego pomiaru, niedostępność źródła i zmianę okresu bez porównywalności; wątpliwe materialne kieruj do analizy. Nie wydawaj sygnału. JSON {"material":true/false,"reason":"..."}',
+                   {"changes":delta,"weights":{x["ticker"]:x["weight"] for x in fund["rows"]}},1500)
+                except RuntimeError as exc:
+                    if not budget_error(exc):raise
+                    verdict=None
+                    status="BUDGET_LIMIT";report["budget_deferred"]=True
+                    report["budget_stage_errors"].append(str(exc))
+            if verdict is not None:
+                if not isinstance(verdict.get("material"),bool):raise RuntimeError("Invalid fundamental filter")
+                set_control(db,"fundamental_filter",{"hash":fp,"verdict":verdict})
+                material_delta=verdict["material"]
+                if not material_delta:set_control(db,"fundamentals",{"hash":fp,"values":values})
+            else:
+                report["fundamental_filter"]="BUDGET_DEFERRED"
         if verification_errors:
             # Partial evidence already verified earlier is still eligible
             # for the gate; a failed unrelated verification is not a veto.
             report["error"]=verification_errors[0]
-        if not prev and report["unreviewed"] and not any(macro_watch.direct_evidence(r) for r in new):
+        if not prev and report["unreviewed"] and not verified_context(reviews):
             report["analysis"]="INITIALIZATION_WAITING_FOR_REVIEW"
         else:
             active=merge_active(verified_context(reviews),prev)
@@ -1155,22 +1203,36 @@ def run_monitor(db,mode,collect=True):
                     try:
                         record=analyze(db,fund,roster,active,eligible,prev,health,delta if material_delta else {},fp,coverage,gate_context)
                     except Exception as exc:
-                        if not (isinstance(exc,RuntimeError) and str(exc) in ("API budget exhausted","API budget reserved for scheduled macro release")):
+                        if not budget_error(exc):
                             gstate["sol_attempts"]=int(gstate.get("sol_attempts",0))+1
                             set_control(db,"materiality_gate",gstate)
                         raise
                     mark_processed(db,record["evidence"]["processed_keys"])
-                    set_control(db,"fundamentals",{"hash":fp,"values":values})
+                    if report.get("fundamental_filter")!="BUDGET_DEFERRED":
+                        set_control(db,"fundamentals",{"hash":fp,"values":values})
                     report.update({"analysis":"COMPLETED","signal":record["direction"],"signal_id":record["id"]})
+        if collect and not decision_first and status!="BUDGET_LIMIT" and not priority_cycle:
+            capture_pre_release_consensus(db,fund)
+            if "macro_calendar" in report:report["macro_calendar"]["survey_expectations"]=len(fund.get("release_calendar",{}).get("survey_consensus",[]))
+        if status=="BUDGET_LIMIT":
+            if report.get("analysis")=="COMPLETED":status="PARTIAL"
+            elif not report.get("error") and report.get("budget_stage_errors"):
+                report["error"]=report["budget_stage_errors"][0]
+            report["remaining_budget"]=float(db.rpc("monitor_api_remaining"))
         if status=="OK" and (report["unverified"] or any(v not in HEALTHY_SOURCE_STATES for v in health.values())):status="PARTIAL"
     except Exception as e:
-        status="BUDGET_LIMIT" if isinstance(e,RuntimeError) and str(e) in ("API budget exhausted","API budget reserved for scheduled macro release") else "ERROR"
+        status="BUDGET_LIMIT" if budget_error(e) else "ERROR"
         report["error"]=str(e)[:180] if isinstance(e,RuntimeError) else type(e).__name__
         if status=="BUDGET_LIMIT":
             report["analysis"]="BUDGET_DEFERRED"
             report["remaining_budget"]=float(db.rpc("monitor_api_remaining"))
         # RuntimeError strings are internal fixed messages only; do not dump HTTP responses.
     MACRO_RESERVE=0.0;MACRO_PRIORITY=False
+    try:
+        report["budget_policy"]={k:round(stage_remaining(db,k,model),6) for k,model in
+            (("analysis",SOL),("materiality_gate",LUNA),("classify",LUNA),("verify",LUNA))}
+    except Exception as exc:
+        report["budget_policy"]={"status":"UNAVAILABLE","error":type(exc).__name__}
     # No extra model requests. Run even when the analytical budget is blocked.
     # A price-only suspension does not mutate the last information analysis.
     try:

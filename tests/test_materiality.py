@@ -7,6 +7,7 @@ from monitor import materiality
 class MaterialityTests(unittest.TestCase):
     def setUp(self):
         self.db=Mock()
+        self.db.call.return_value=.20
         self.state={}
         self.fund={"rows":[{"ticker":"AAPL","weight":1.0}]}
         self.prev={"id":"signal-1","direction":"NO_DATA","reason":"Unresolved oil supply","evidence":{}}
@@ -122,6 +123,64 @@ class MaterialityTests(unittest.TestCase):
         self.assertEqual(verify.call_args.args[1][0]["event_key"],"c")
         self.assertTrue(verify.call_args.args[1][0]["payload"]["blocker_retry"])
         self.assertEqual(gate.call_args.args[2],"materiality_gate")
+        sol.assert_called_once()
+    def test_cached_analysis_has_priority_over_backlog_and_budget_refusal_not_retry(self):
+        self.state={"activation":{"enabled":True},
+                    "materiality_gate":{"previous_id":"signal-1","verdict":{"action":"ANALYZE"},"sol_attempts":0}}
+        fund={"day":m.now().astimezone(m.NY).date().isoformat(),"rows":[{"ticker":"AAPL","weight":1.0}]}
+        row={"event_key":"a","status":"verified","published_at":m.stamp(),"payload":{"verified_fact":"Material confirmed update","affected":["AAPL"]}}
+        pending={"event_key":"b","published_at":m.stamp(),"payload":{"title":"Headline"}}
+        verdict={"action":"ANALYZE","basis":"NEW_EVIDENCE","reason":"Confirmed","evidence_keys":["a"],"blocking_keys":[]}
+        self.db.get.return_value=[]
+        self.db.rpc.return_value=.6
+        with ExitStack() as st:
+            st.enter_context(patch.object(m,"get_fundamentals",return_value=fund))
+            st.enter_context(patch.object(m,"control",side_effect=lambda db,k:self.state.get(k)))
+            save=st.enter_context(patch.object(m,"set_control",side_effect=lambda db,k,v:self.state.update({k:v})))
+            st.enter_context(patch.object(m.sources,"state",return_value={}))
+            st.enter_context(patch.object(m.macro_watch,"reserved_budget",return_value=0))
+            st.enter_context(patch.object(m,"latest",side_effect=lambda db,table,*a: self.prev if table=="api_signals" else {"summary":{"feed_health":{"x":"OK"}}} if table=="api_monitor_runs" else None))
+            st.enter_context(patch.object(m,"collect_candidates",return_value=([pending],[row])))
+            st.enter_context(patch.object(m,"resolve_verified_groups",side_effect=lambda db,rs:rs))
+            st.enter_context(patch.object(m,"mark_processed"))
+            classify=st.enter_context(patch.object(m,"classify"))
+            triage=st.enter_context(patch.object(m,"triage_candidates"))
+            verify=st.enter_context(patch.object(m,"verify_batch"))
+            gate=st.enter_context(patch.object(m,"materiality_gate",return_value=(verdict,{"held_keys":["a"],"input_hash":"g","sol_attempts":0},True)))
+            roster=st.enter_context(patch.object(m,"verify_roster",return_value={}))
+            sol=st.enter_context(patch.object(m,"analyze",side_effect=RuntimeError("API budget exhausted (global or stage allowance: analysis)")))
+            status,report=m.run_monitor(self.db,"market",collect=False)
+        self.assertEqual(status,"BUDGET_LIMIT",report)
+        self.assertEqual(report["analysis"],"BUDGET_DEFERRED")
+        self.assertEqual(report["unreviewed"],1)
+        classify.assert_not_called();triage.assert_not_called();verify.assert_not_called()
+        sol.assert_called_once();gate.assert_called_once()
+        self.assertFalse(any(c.args[1]=="materiality_gate" for c in save.call_args_list))
+    def test_classification_cap_does_not_veto_verified_analysis(self):
+        self.state={"activation":{"enabled":True}}
+        fund={"day":m.now().astimezone(m.NY).date().isoformat(),"rows":[{"ticker":"AAPL","weight":1.0}]}
+        row={"event_key":"a","status":"verified","published_at":m.stamp(),"payload":{"verified_fact":"Material confirmed update","affected":["AAPL"]}}
+        pending={"event_key":"b","published_at":m.stamp(),"payload":{"title":"Headline"}}
+        verdict={"action":"ANALYZE","basis":"NEW_EVIDENCE","reason":"Confirmed","evidence_keys":["a"],"blocking_keys":[]}
+        self.db.get.return_value=[];self.db.rpc.return_value=.7
+        with ExitStack() as st:
+            st.enter_context(patch.object(m,"get_fundamentals",return_value=fund))
+            st.enter_context(patch.object(m,"control",side_effect=lambda db,k:self.state.get(k)))
+            st.enter_context(patch.object(m,"set_control",side_effect=lambda db,k,v:self.state.update({k:v})))
+            st.enter_context(patch.object(m.sources,"state",return_value={}))
+            st.enter_context(patch.object(m.macro_watch,"reserved_budget",return_value=0))
+            st.enter_context(patch.object(m,"latest",side_effect=lambda db,table,*a: self.prev if table=="api_signals" else {"summary":{"feed_health":{"x":"OK"}}} if table=="api_monitor_runs" else None))
+            st.enter_context(patch.object(m,"collect_candidates",return_value=([pending],[row])))
+            st.enter_context(patch.object(m,"resolve_verified_groups",side_effect=lambda db,rs:rs))
+            st.enter_context(patch.object(m,"mark_processed"))
+            st.enter_context(patch.object(m,"classify",side_effect=RuntimeError("API budget exhausted (global or stage allowance: classify)")))
+            st.enter_context(patch.object(m,"api_request",side_effect=self.provider(verdict)))
+            st.enter_context(patch.object(m,"verify_roster",return_value={}))
+            sol=st.enter_context(patch.object(m,"analyze",return_value={"id":"signal-2","direction":"UP","evidence":{"processed_keys":["a"]}}))
+            status,report=m.run_monitor(self.db,"market",collect=False)
+        self.assertEqual(report.get("analysis"),"COMPLETED",report)
+        self.assertEqual(status,"PARTIAL")
+        self.assertTrue(report["budget_deferred"])
         sol.assert_called_once()
     def test_reserve_protects_sol_but_not_entire_luna_budget(self):
         self.assertAlmostEqual(m.protected_budget(m.LUNA,.6,False),.5)

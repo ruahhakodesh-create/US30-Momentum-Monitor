@@ -1,0 +1,61 @@
+-- Only for disposable CI PostgreSQL, NEVER production. Recreate exact relevant
+-- ledger schema and use real functions, with no external API calls.
+create role anon;
+create role authenticated;
+create role service_role;
+create table public.api_calls (
+  id uuid primary key default gen_random_uuid(),
+  created_at timestamptz not null default now(),
+  stage text not null,
+  model text not null,
+  reserve_usd numeric not null check(reserve_usd>0),
+  cost_usd numeric check(cost_usd>=0),
+  status text not null default 'RESERVED',
+  usage jsonb
+);
+grant select,insert,update on public.api_calls to service_role;
+\ir ../db/api_budget_remaining.sql
+\ir ../db/api_budget_policy.sql
+do $$
+declare reserved_id uuid;
+begin
+  if public.monitor_api_stage_remaining('analysis','gpt-6.2-sol')<>1 then raise exception 'Initial Sol availability'; end if;
+  if public.monitor_api_stage_remaining('verify','gpt-6-luna')>.15 then raise exception 'Verify cap'; end if;
+  if public.monitor_reserve_api('verify','gpt-6-luna',.2) is not null then raise exception 'Verify overspend'; end if;
+  if public.monitor_reserve_api('classify','gpt-6-luna',.07) is not null then raise exception 'Classify overspend'; end if;
+  -- Simulate maximum allowed settled Luna spend, including any earlier
+  -- verification, before first analysis; nothing can consume the Sol pool.
+  insert into public.api_calls(stage,model,reserve_usd,cost_usd)
+    values('verify','gpt-6-luna',.15,.15),('triage','gpt-6-luna',.05,.05),
+          ('verify_primary','gpt-6-luna',.04,.04),('materiality_gate','gpt-6-luna',.06,.06);
+  if public.monitor_api_stage_remaining('materiality_gate','gpt-6-luna')<>0 then raise exception 'Nonanalysis cap'; end if;
+  if public.monitor_reserve_api('analysis','gpt-6-luna',.01) is not null then raise exception 'Wrong model bypass'; end if;
+  if public.monitor_api_stage_remaining('analysis','gpt-6.2-sol')<>.70 then raise exception 'Lost Sol allocation'; end if;
+  reserved_id:=public.monitor_reserve_api('analysis','gpt-6.2-sol',.50609);
+  if reserved_id is null then raise exception 'Real previous Sol reserve rejected'; end if;
+  if public.monitor_reserve_api('analysis','gpt-6.2-sol',.20) is not null then raise exception 'Global ledger cap bypass'; end if;
+  update public.api_calls set cost_usd=.185106,status='COMPLETED' where api_calls.id=reserved_id;
+  if public.monitor_reserve_api('analysis','gpt-6.2-sol',.50609) is null then raise exception 'Second realistic Sol reservation rejected'; end if;
+end $$;
+truncate public.api_calls;
+do $$
+begin
+  -- The routine cap must not block a direct release or gate.
+  insert into public.api_calls(stage,model,reserve_usd,cost_usd) values('verify','gpt-6-luna',.20,.20);
+  if public.monitor_api_stage_remaining('verify','gpt-6-luna')<>0 then raise exception 'Routine gate'; end if;
+  if public.monitor_reserve_api('verify_primary','gpt-6-luna',.02) is null then raise exception 'No direct priority'; end if;
+  if public.monitor_reserve_api('materiality_gate','gpt-6-luna',.015) is null then raise exception 'No decision priority'; end if;
+end $$;
+truncate public.api_calls;
+do $$
+begin
+  insert into public.api_calls(created_at,stage,model,reserve_usd,cost_usd)
+    select now()-interval '2 days','analysis','gpt-6.2-sol',1,1 from generate_series(1,9);
+  insert into public.api_calls(created_at,stage,model,reserve_usd,cost_usd)
+    values(now()-interval '2 days','analysis','gpt-6.2-sol',.75,.75);
+  if public.monitor_api_stage_remaining('analysis','gpt-6.2-sol')<>.25 then raise exception 'Lifetime cap'; end if;
+  if public.monitor_reserve_api('analysis','gpt-6.2-sol',.26) is not null then raise exception 'Lifetime cap bypass'; end if;
+  if has_function_privilege('anon','public.monitor_api_stage_remaining(text,text)','execute') or
+     has_function_privilege('authenticated','public.monitor_reserve_api(text,text,numeric)','execute') then raise exception 'Unexpected public budget access'; end if;
+end $$;
+select 'PASS isolated PostgreSQL budget tests' as result;

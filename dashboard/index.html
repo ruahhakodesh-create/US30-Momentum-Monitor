@@ -172,7 +172,8 @@ function render(){
   let status=run?'Sprawdzenie: '+time(run.at):'Brak wykonań';
   if(run?.status==='BACKLOG')status+=' · Oczekująca weryfikacja: '+((run.unreviewed||0)+(run.pending||0));
   if(run?.highPriority)status+=' · Priorytetowe zdarzenia do sprawdzenia: '+run.highPriority;
-  if(run?.status==='BUDGET_LIMIT')status+=' · Osiągnięty limit API lub rezerwa dla analizy — nasłuch niepełny';
+  if(run?.status==='BUDGET_LIMIT')status+=' · Limit odpowiedniego etapu API — niepełna analiza lub weryfikacja';
+  if(run?.budgetPolicy&&Number.isFinite(run.budgetPolicy.analysis))status+=' · Dostępne Sol: '+run.budgetPolicy.analysis.toFixed(3)+' USD; weryfikacja: '+run.budgetPolicy.verify.toFixed(3)+' USD';
   if(run?.analysis==='MATERIALITY_HOLD')status+=' · Bez nowej analizy Sol: '+(run.materiality?.reason||'brak materialnej zmiany')+' (poprzedni sygnał bez zmian)';
   if(run?.analysis==='MATERIALITY_SOL_RETRY_LIMIT')status+=' · Wstrzymano ponowienia tej samej analizy po 2 błędach';
   if(run?.status==='PAUSED')status+=' · Analiza wstrzymana';

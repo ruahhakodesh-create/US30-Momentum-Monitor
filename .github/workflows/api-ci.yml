@@ -1,11 +1,12 @@
 name: US30 API code tests
 on:
   push:
-    branches: [main, impact-reaction-v2]
+    branches: [main, impact-reaction-v2, budget-policy-v3]
     paths:
       - 'monitor/**'
       - 'tests/**'
       - 'dashboard/**'
+      - 'db/**'
       - '.github/workflows/api-ci.yml'
   workflow_dispatch:
 permissions:
@@ -35,6 +36,24 @@ jobs:
         env:
           EXA_API_KEY: ${{ secrets.EXA_API_KEY }}
         run: python -c "import os; print('EXA_CREDENTIAL_PRESENT', bool(os.getenv('EXA_API_KEY','').strip()))"
+
+  budget_sql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: localtest
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -f tests/test_budget_policy.sql
+        env:
+          PGPASSWORD: localtest
 
   production_smoke:
     # One release-scoped reaction integration check after all regression tests.
