@@ -211,6 +211,8 @@ def refresh(db,signal,at=None):
     if signal and old.get("analysis_id")==signal["id"] and old.get("effective_direction")=="NO_DATA" and signal["direction"] in SIGNS:
         state.update(effective_direction="NO_DATA",strength="UNKNOWN",risk="HIGH",suspended_until_new_analysis=True)
     if signal and signal["evidence"].get("methodology")==VERSION:
+        if state.get("effective_direction")=="NO_DATA" and signal["direction"] in SIGNS:
+            state["suspended_until_new_analysis"]=True
         fields=("effective_direction","risk","strength")
         reference=old if old.get("analysis_id")==signal["id"] else {"effective_direction":signal["direction"],"risk":signal["risk"],"strength":signal["strength"]}
         changed=any(state.get(k)!=reference.get(k) for k in fields)
