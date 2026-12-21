@@ -1,0 +1,81 @@
+import unittest
+from unittest.mock import patch, Mock
+from contextlib import ExitStack
+from monitor import api_monitor as m
+from monitor import materiality
+
+class MaterialityTests(unittest.TestCase):
+    def setUp(self):
+        self.db=Mock()
+        self.state={}
+        self.fund={"rows":[{"ticker":"AAPL","weight":1.0}]}
+        self.prev={"id":"signal-1","direction":"NO_DATA","reason":"Unresolved oil supply","evidence":{}}
+        self.a={"event_key":"a","verified_fact":"New verified company fact"}
+        self.b={"event_key":"b","verified_fact":"New verified material update"}
+        self.block={"event_key":"c","status":"unverified","payload":{"title":"Oil supply","priority":"H"}}
+        self.hold={"action":"HOLD","basis":"NO_MATERIAL_CHANGE","reason":"No material change","evidence_keys":[],"blocking_keys":["c"]}
+    def gate(self,active,new,reviews,verdict,delta=None):
+        with patch.object(m,"control",side_effect=lambda db,k:self.state.get(k)),patch.object(m,"set_control",side_effect=lambda db,k,v:self.state.update({k:v})),patch.object(m,"api_request",return_value=(verdict,set())) as api:
+            result,state,cached=m.materiality_gate(self.db,self.fund,self.prev,active,new,reviews,delta or {},"fp",{})
+        return result,state,cached,api.call_count
+    def test_hold_cached_and_accumulates_verified_facts(self):
+        v,s,c,n=self.gate([self.a],[self.a],[self.block],self.hold)
+        self.assertEqual((v["action"],c,n),("HOLD",False,1))
+        v,s,c,n=self.gate([self.a],[],[self.block],self.hold)
+        self.assertEqual((v["action"],c,n),("HOLD",True,0))
+        up={"action":"ANALYZE","basis":"NEW_EVIDENCE","reason":"Combined material change","evidence_keys":["a","b"],"blocking_keys":["c"]}
+        v,s,c,n=self.gate([self.a,self.b],[self.b],[self.block],up)
+        self.assertEqual((v["action"],c,n),("ANALYZE",False,1))
+        self.assertEqual(s["held_keys"],["a","b"])
+        v,s,c,n=self.gate([self.a,self.b],[self.b],[self.block],up)
+        self.assertEqual((v["action"],c,n),("ANALYZE",True,0))
+    def test_blocker_resolution_requires_explicit_review(self):
+        self.gate([self.a],[self.a],[self.block],self.hold)
+        self.assertEqual(materiality.resolved_blockers(["c"],[]),[])
+        self.assertEqual(materiality.resolved_blockers(["c"],[{**self.block,"status":"duplicate"}]),[])
+        confirmed={**self.block,"status":"irrelevant"}
+        up={"action":"ANALYZE","basis":"BLOCKER_RESOLVED","reason":"Blocking report ruled out","evidence_keys":["a"],"blocking_keys":[]}
+        v,s,c,n=self.gate([self.a],[],[confirmed],up)
+        self.assertEqual(v["basis"],"BLOCKER_RESOLVED")
+        self.assertEqual(s["resolved_blockers"],[{"event_key":"c","status":"irrelevant"}])
+        v,s,c,n=self.gate([self.a],[],[confirmed],up)
+        self.assertTrue(c);self.assertEqual(n,0)
+    def test_false_escalation_is_rejected(self):
+        for basis in ("NO_MATERIAL_CHANGE","NEW_EVIDENCE","FUNDAMENTAL_CHANGE","BLOCKER_RESOLVED"):
+            with self.assertRaises(RuntimeError):
+                materiality.validate_verdict({"action":"ANALYZE","basis":basis,"reason":"x","evidence_keys":[],"blocking_keys":[]},set(),set())
+        with self.assertRaises(RuntimeError):
+            materiality.validate_verdict({**self.hold,"blocking_keys":["invented"]},set(),{"c"})
+    def test_initial_no_data_can_track_blockers_without_sol(self):
+        v,s,c,n=self.gate([self.a],[],[self.block],self.hold)
+        self.assertEqual((v["action"],n),("HOLD",1))
+        self.assertEqual(s["blocking_keys"],["c"])
+    def test_run_monitor_hold_does_not_call_sol_or_roster(self):
+        self.state={"activation":{"enabled":True}}
+        fund={"day":m.now().astimezone(m.NY).date().isoformat(),"rows":[{"ticker":"AAPL","weight":1.0}]}
+        row={"event_key":"a","status":"verified","published_at":m.stamp(),"payload":{"verified_fact":"minor verified development","affected":["AAPL"]}}
+        verdict={**self.hold,"blocking_keys":[]}
+        self.db.get.return_value=[]
+        self.db.rpc.return_value=1
+        with ExitStack() as st:
+            st.enter_context(patch.object(m,"get_fundamentals",return_value=fund))
+            st.enter_context(patch.object(m,"control",side_effect=lambda db,k:self.state.get(k)))
+            st.enter_context(patch.object(m,"set_control",side_effect=lambda db,k,v:self.state.update({k:v})))
+            st.enter_context(patch.object(m.sources,"state",return_value={}))
+            st.enter_context(patch.object(m.macro_watch,"reserved_budget",return_value=0))
+            st.enter_context(patch.object(m,"latest",side_effect=lambda db,table,*a: self.prev if table=="api_signals" else {"summary":{"feed_health":{"x":"OK"}}} if table=="api_monitor_runs" else None))
+            st.enter_context(patch.object(m,"collect_candidates",return_value=([],[row])))
+            st.enter_context(patch.object(m,"resolve_verified_groups",side_effect=lambda db,rs:rs))
+            mark=st.enter_context(patch.object(m,"mark_processed"))
+            api=st.enter_context(patch.object(m,"api_request",return_value=(verdict,set())))
+            sol=st.enter_context(patch.object(m,"analyze"))
+            roster=st.enter_context(patch.object(m,"verify_roster"))
+            status,report=m.run_monitor(self.db,"market",collect=False)
+        self.assertEqual(report["analysis"],"MATERIALITY_HOLD",report)
+        sol.assert_not_called();roster.assert_not_called()
+        self.assertEqual(api.call_count,1)
+        self.assertEqual(api.call_args.args[2],"materiality_gate")
+        self.assertEqual(mark.call_args.args[1],["a"])
+        self.assertEqual(self.state["materiality_gate"]["held_keys"],["a"])
+        self.assertFalse(any(c.args[0]=="api_signals" for c in self.db.upsert.call_args_list))
+if __name__=="__main__":unittest.main()
