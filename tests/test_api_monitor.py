@@ -1,6 +1,8 @@
 import unittest
 from monitor.api_monitor import digest, norm_title, event_key, fundamental_values, weights_for, validate_analysis, fund_delta
 
+from monitor import impulse
+
 class ApiMonitorTests(unittest.TestCase):
     def fund(self):
         return {"roster":[f"T{i:02}" for i in range(30)],"rows":[{"ticker":f"T{i:02}","weight":1/30} for i in range(30)]}
@@ -8,6 +10,7 @@ class ApiMonitorTests(unittest.TestCase):
         return {"direction":d,"strength":"MODERATE","risk":"LOW","headline":"fact","reason":"reason",
                 "fundamental_summary":"background","daily_summary":"today","invalidation":"new fact",
                 "change_event_keys":["abc"],"assessments":[{"ticker":f"T{i:02}","fundamental":"DOWN","daily":"UP","combined":"UP",
+                "fundamental_impact":2,"daily_impact":3,"combined_impact":3,"impulse_event_key":"abc",
                 "fundamental_reason":"background","daily_reason":"verified event","combined_reason":"current outweighs background","event_keys":["abc"]} for i in range(30)]}
     def test_title_dedup(self):
         self.assertEqual(norm_title("Fed cuts rates - Reuters","Reuters"),norm_title("FED CUTS RATES!","AP"))
@@ -20,10 +23,12 @@ class ApiMonitorTests(unittest.TestCase):
         self.assertEqual(digest(a),digest(b))
         self.assertEqual(fund_delta(a,b),{})
     def test_daily_may_reverse_fundamental(self):
-        aa,w=validate_analysis(self.result(),self.fund(),[{"event_key":"abc"}])
+        aa,w,impact=validate_analysis(self.result(),self.fund(),[{"event_key":"abc"}])
         self.assertAlmostEqual(w["fundamental"]["net"],-1)
         self.assertAlmostEqual(w["daily"]["net"],1)
         self.assertAlmostEqual(w["combined"]["net"],1)
+        self.assertAlmostEqual(impact["fundamental"]["net"],-2/3)
+        self.assertTrue(impulse.supports("UP",impact))
     def test_reject_incomplete(self):
         a=self.result();a["assessments"].pop()
         with self.assertRaises(RuntimeError):validate_analysis(a,self.fund(),[{"event_key":"abc"}])
@@ -32,14 +37,17 @@ class ApiMonitorTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):validate_analysis(a,self.fund(),[{"event_key":"abc"}])
     def test_reject_fundamental_as_daily_signal(self):
         a=self.result()
-        for row in a["assessments"]:row.update(daily="NEUTRAL",event_keys=[])
-        with self.assertRaises(RuntimeError):validate_analysis(a,self.fund(),[{"event_key":"abc"}])
+        for row in a["assessments"]:row.update(daily="NEUTRAL",daily_impact=0,event_keys=[],impulse_event_key=None)
+        _,_,impact=validate_analysis(a,self.fund(),[{"event_key":"abc"}])
+        self.assertFalse(impulse.supports("UP",impact))
     def test_reject_wrong_weighted_direction(self):
-        with self.assertRaises(RuntimeError):validate_analysis(self.result("DOWN"),self.fund(),[{"event_key":"abc"}])
+        _,_,impact=validate_analysis(self.result("DOWN"),self.fund(),[{"event_key":"abc"}])
+        self.assertFalse(impulse.supports("DOWN",impact))
     def test_unknown_weight_is_not_neutral(self):
         a=self.result()
-        for row in a["assessments"][:20]:row.update(daily="UNKNOWN",combined="UNKNOWN",event_keys=[])
-        with self.assertRaises(RuntimeError):validate_analysis(a,self.fund(),[{"event_key":"abc"}])
+        for row in a["assessments"][:20]:row.update(daily="UNKNOWN",combined="UNKNOWN",daily_impact=None,combined_impact=None,event_keys=[],impulse_event_key=None)
+        _,_,impact=validate_analysis(a,self.fund(),[{"event_key":"abc"}])
+        self.assertFalse(impulse.supports("UP",impact))
 
 
 
