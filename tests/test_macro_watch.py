@@ -52,14 +52,18 @@ class FastMacroTests(unittest.TestCase):
         found,due=m.window(target-timedelta(minutes=14,seconds=25),{"entries":[row],"health":{"BLS":"OK","BEA":"OK","CENSUS":"OK"}})
         self.assertEqual(found,target)
         self.assertEqual(due,[row])
-    def test_macro_reserve_uses_utc_budget_date(self):
-        at=datetime(2026,12,23,0,10,tzinfo=timezone.utc)
+    def test_macro_reserve_only_confirmed_imminent_window(self):
         target=datetime(2026,12,23,13,30,tzinfo=timezone.utc)
-        cal={"entries":[{"scheduled_at":target.isoformat()}],"health":{k:"OK" for k in ("BLS","BEA","CENSUS","EIA_OIL","EIA_GAS","FED")}}
-        self.assertEqual(m.reserved_budget(cal,at),.60)
+        cal={"entries":[{"scheduled_at":target.isoformat(),"group":"BEA","source":m.BEA_SCHEDULE}],"health":{"BEA":"OK"}}
+        self.assertEqual(m.reserved_budget(cal,datetime(2026,12,23,0,10,tzinfo=timezone.utc)),0)
+        self.assertEqual(m.reserved_budget(cal,target-timedelta(hours=2)),.60)
+        self.assertEqual(m.reserved_budget(cal,target-timedelta(seconds=1)),.60)
         self.assertEqual(m.reserved_budget(cal,target+timedelta(seconds=1)),0)
-        self.assertEqual(m.reserved_budget({**cal,"entries":[]},at),0)
-        self.assertEqual(m.reserved_budget({"entries":[],"health":{}},at),.60)
+        self.assertEqual(m.reserved_budget({"entries":[],"health":{}},target-timedelta(minutes=1)),0)
+        self.assertEqual(m.reserved_budget({**cal,"health":{"BEA":"STALE_MIRROR"}},target-timedelta(minutes=1)),0)
+        self.assertEqual(m.reserved_budget({**cal,"entries":[{**cal["entries"][0],"probe_only":True}]},target-timedelta(minutes=1)),0)
+        gas={"entries":[{"scheduled_at":target.isoformat(),"group":"EIA_GAS","source":m.EIA_SCHEDULES["EIA_GAS"]}],"health":{"EIA_GAS":"OK"}}
+        self.assertEqual(m.reserved_budget(gas,target-timedelta(minutes=1)),.60)
     def test_fed_monthly_calendar(self):
         html="<h4>December 2026</h4><h4>FOMC Meetings</h4><h6>Time:</h6><h6>Release Date(s):</h6><p>2:00 p.m.</p><p>FOMC Minutes</p><p>Meeting of December 8-9</p><p>30</p><p>2:30 p.m.</p><p>FOMC Press Conference</p><p>9</p><p>2:00 p.m.</p><p>FOMC Meeting</p><p>Two-day meeting</p><p>9</p><h4>Board Meetings</h4>"
         with patch("monitor.macro_watch.get",return_value=(html,"OK")):
