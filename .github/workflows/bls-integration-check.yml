@@ -1,0 +1,61 @@
+name: US30 BLS and EIA integration verification
+on:
+  push:
+    branches: [bls-api-integration]
+    paths: ['.github/workflows/bls-integration-check.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m compileall -q monitor tests
+      - run: python -m unittest discover -s tests -v
+      - name: Live official source validation, no OpenAI
+        env:
+          BLS_API_KEY: ${{ secrets.BLS_API_KEY }}
+          EIA_API_KEY: ${{ secrets.EIA_API_KEY }}
+        run: |
+          python - <<'PY'
+          from monitor import bls
+          from monitor.common import now
+          import os, requests, json
+          class MemoryDB:
+              def __init__(self):self.state={};self.events=[]
+              def get(self,table,params):
+                  key=params.get('key','')[3:]
+                  return [{'payload':self.state[key]}] if key in self.state else []
+              def upsert(self,table,rows,ignore=False):
+                  if table=='api_monitor_control':
+                      for r in rows:self.state[r['key']]=r['payload']
+                  elif table=='market_events':self.events.extend(rows)
+          db=MemoryDB()
+          state=bls.collect(db)
+          print('BLS_LIVE',json.dumps({k:state.get(k) for k in ('status','series_count','expected','missing','events_added','bootstrap_series')}),flush=True)
+          print('BLS_SERIES',json.dumps(bls.context(state)['series']),flush=True)
+          assert state.get('status')=='OK' and state.get('series_count')==9
+          assert state['events_added']==0 and not db.events
+          key=os.getenv('EIA_API_KEY','').strip()
+          assert key,'EIA secret missing'
+          for path,params in [('v2/',{}),('v2/seriesid/PET.WCESTUS1.W',{'length':2}),('v2/natural-gas/stor/wkly/data/',{'frequency':'weekly','data[0]':'value','facets[series][]':'NW2_EPG0_SWO_R48_BCF','length':2})]:
+              try:
+                  r=requests.get('https://api.eia.gov/'+path,params={**params,'api_key':key},headers={'Accept':'application/json','User-Agent':'US30 data monitor'},timeout=15,allow_redirects=False)
+                  try:
+                      body=r.json()
+                      e=body.get('error')
+                      code=e.get('code') if isinstance(e,dict) else None
+                      label=code if code in ('API_KEY_INVALID','API_KEY_MISSING','API_KEY_DISABLED','API_KEY_UNAUTHORIZED','OVER_RATE_LIMIT','API_KEY_UNVERIFIED') else 'JSON'
+                      rows=len(body.get('response',{}).get('data',[]))
+                  except Exception:
+                      label='HTML_OR_NON_JSON';rows=0
+                  print('EIA_LIVE',path,'HTTP',r.status_code,'format',label,'rows',rows,flush=True)
+              except Exception as e:print('EIA_LIVE',path,type(e).__name__,flush=True)
+          PY
