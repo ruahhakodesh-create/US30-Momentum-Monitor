@@ -17,7 +17,7 @@
 <div id="chart" class="chart"><svg id="svg" aria-label="Wykres notowań US30 i kierunku informacyjnego" role="img"></svg><div id="tip"></div></div>
 <div id="legend"><span><i class="line"></i>Notowanie YM</span><span><i class="line red"></i>Kierunek AI — skala schematyczna, nie cena docelowa</span></div>
 <section id="info" aria-live="polite">
-<p id="state">OCZEKIWANIE NA DANE</p><p id="headline"></p><p id="reason"></p><div id="sources"></div><div id="status" class="muted"></div>
+<p id="state">OCZEKIWANIE NA DANE</p><p id="headline"></p><p id="reason"></p><div id="sources"></div><div id="status" class="muted"></div><div id="macroStatus" class="muted" style="margin-top:5px"></div>
 </section>
 </main>
 
@@ -138,6 +138,11 @@ function render(){
   if(latest)status+=' · Ostatnia analiza: '+time(latest.asof);
   if(recent)status+=' · Notowanie: '+time(recent.t)+' '+recent.symbol;
   $('status').textContent=status;
+  const macro=data.macro||{}, next=macro.upcoming?.[0],watch=macro.watch||{};
+  let ms=run?.macroReserve?'Rezerwa na makro: '+Number(run.macroReserve).toFixed(2)+' USD. ':'';
+  if(next)ms+='Następna publikacja: '+next.event+' · '+new Date(next.scheduled_at).toLocaleString('pl-PL',{timeZone:'Europe/Warsaw',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+' PL. ';
+  if(watch.status&&watch.target)ms+='Ostatnie okno makro: '+time(watch.target)+' · '+({CAPTURED:'odebrano '+watch.events+' raport(y)',NO_CURRENT_RELEASE:'nie potwierdzono publikacji'}[watch.status]||watch.status)+'.';
+  $('macroStatus').textContent=ms;
 }
 async function refresh(){
   if(loading)return;
