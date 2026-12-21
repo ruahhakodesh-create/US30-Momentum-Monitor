@@ -1,7 +1,6 @@
--- UTC day, project-local estimated spend (including unresolved reservations).
--- Keep 70 cents of the daily allocation unavailable to non-analysis calls.
--- Within the remainder, protect decision/roster capacity and pace background
--- discovery so overnight noise cannot exhaust the whole day's research budget.
+-- Permanent user-authorized 3 USD/day; at most 1 USD/day for non-analysis stages.
+-- The 09:00-21:00 Warsaw gate is in monitor/analysis_window.py. No extra intraday pacing cap.
+-- Keep decision/roster/direct-document verification outside the routine subcap.
 create or replace function public.monitor_api_stage_remaining(p_stage text,p_model text)
 returns numeric language sql stable security invoker set search_path='' as $$
   with spend as (
@@ -20,23 +19,18 @@ returns numeric language sql stable security invoker set search_path='' as $$
         (where stage in ('verify_primary','verify_sec')),0) as direct_verification
     from public.api_calls
     where created_at >= date_trunc('day',now() at time zone 'UTC') at time zone 'UTC'
-  ), caps as (
-    select case when extract(hour from now() at time zone 'UTC')<8 then .08
-                when extract(hour from now() at time zone 'UTC')<13 then .14 else .20 end as routine,
-           case when extract(hour from now() at time zone 'UTC')<8 then .05
-                when extract(hour from now() at time zone 'UTC')<13 then .10 else .15 end as verification
   )
   select greatest(0,least(
     public.monitor_api_remaining(),
     case when p_stage='analysis' and p_model='gpt-6.2-sol' then 1
-      else least(.30-spend.nonanalysis,
+      else least(1.00-spend.nonanalysis,
         case when p_stage in ('materiality_gate','fundamental_filter','roster','roster_format','verify_primary','verify_sec')
-             then 1 else caps.routine-spend.routine end,
-        case when p_stage in ('classify','triage') then .065-spend.discovery else 1 end,
-        case when p_stage in ('verify_primary','verify_sec') then .045-spend.direct_verification
-             when p_stage like 'verify%' then caps.verification-spend.verification else 1 end)
+             then 1 else .80-spend.routine end,
+        case when p_stage in ('classify','triage') then .15-spend.discovery else 1 end,
+        case when p_stage in ('verify_primary','verify_sec') then .10-spend.direct_verification
+             when p_stage like 'verify%' then .65-spend.verification else 1 end)
     end
-  )) from spend cross join caps;
+  )) from spend;
 $$;
 revoke all on function public.monitor_api_stage_remaining(text,text) from public,anon,authenticated;
 grant execute on function public.monitor_api_stage_remaining(text,text) to service_role;

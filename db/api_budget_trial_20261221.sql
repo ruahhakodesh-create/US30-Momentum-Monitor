@@ -1,3 +1,4 @@
+-- HISTORICAL ONLY: superseded by db/api_budget_remaining.sql and db/api_budget_policy.sql. Do not apply to production.
 -- One-off user-authorized trial on 2026-12-21 UTC; automatically expires at midnight UTC.
 -- Lifetime cap 10 USD unchanged. Only on the trial date, limited additional research can resolve the verified-analysis backlog; normal caps resume automatically.
 create or replace function public.monitor_api_remaining()
