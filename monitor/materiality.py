@@ -56,3 +56,26 @@ def validate_verdict(result,allowed_evidence,allowed_blockers,allow_coverage=Fal
         raise RuntimeError("Inconsistent materiality hold")
     return {"action":result["action"],"basis":basis,"reason":reason[:800],
             "evidence_keys":list(dict.fromkeys(keys)),"blocking_keys":list(dict.fromkeys(blockers))}
+
+
+def decode_verdict(result,evidence_ids,blocker_ids,allowed_evidence,allow_coverage=False,allow_fundamental=False):
+    """Translate short model-facing IDs to real keys; never infer a reference.
+
+    Optional blocker suggestions cannot invalidate an otherwise supported
+    materiality decision. Unsupported blocker IDs are discarded and counted.
+    Any escalation that relies on unsupported evidence is rejected.
+    """
+    if not isinstance(result,dict):raise RuntimeError("Invalid materiality response")
+    raw_e=result.get("evidence_ids")
+    raw_b=result.get("blocking_ids")
+    if not isinstance(raw_e,list) or not isinstance(raw_b,list):raise RuntimeError("Invalid materiality ID lists")
+    invalid_e=[k for k in raw_e if not isinstance(k,str) or k not in evidence_ids or evidence_ids[k] not in allowed_evidence]
+    if invalid_e and result.get("action")=="ANALYZE":
+        raise RuntimeError("Materiality escalation with unsupported evidence ID")
+    ev=[evidence_ids[k] for k in raw_e if isinstance(k,str) and k in evidence_ids and evidence_ids[k] in allowed_evidence]
+    blockers=[blocker_ids[k] for k in raw_b if isinstance(k,str) and k in blocker_ids]
+    decoded={**result,"evidence_keys":ev,"blocking_keys":blockers}
+    verdict=validate_verdict(decoded,allowed_evidence,set(blocker_ids.values()),allow_coverage,allow_fundamental)
+    verdict["discarded_blocker_ids"]=len(raw_b)-len(blockers)
+    verdict["discarded_hold_evidence_ids"]=len(invalid_e)
+    return verdict
