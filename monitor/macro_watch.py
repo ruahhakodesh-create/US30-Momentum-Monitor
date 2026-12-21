@@ -467,7 +467,7 @@ def reserved_budget(cal,at):
     conventional probe windows; they do not assert a publication.
     """
     loc=at.astimezone(NY)
-    if loc.weekday()>4 and not any(r.get("scheduled_at") for r in cal.get("entries",[])):return 0.0
+    utc_day=at.astimezone(timezone.utc).date()
     # Reserve for the next release in the *same UTC budget day*.
     for row in cal.get("entries",[]):
         try:t=datetime.fromisoformat(row["scheduled_at"])
@@ -476,11 +476,16 @@ def reserved_budget(cal,at):
     # At Sunday evening UTC the Monday US session shares the UTC budget day
     # only when local time has already crossed UTC midnight. Avoid guessing
     # holidays: reserve conservatively for common windows on missing calendars.
-    if loc.weekday()<=4:
-        health=cal.get("health",{})
-        if any(health.get(k)!="OK" for k in ("BLS","BEA","CENSUS")) and loc.time()<time(10,0):return .60
-        if loc.weekday() in (2,3) and any(health.get(k)!="OK" for k in ("EIA_OIL","EIA_GAS")) and loc.time()<time(12,0):return .60
-        if health.get("FED")!="OK" and loc.time()<time(14,0):return .60
+    # A UTC day starts during the preceding US evening. Evaluate that UTC
+    # day's actual NY release slots even before local midnight.
+    health=cal.get("health",{})
+    d=utc_day
+    if d.weekday()<=4:
+        fallback=[]
+        if any(health.get(k)!="OK" for k in ("BLS","BEA","CENSUS")):fallback.append("10:00")
+        if d.weekday() in (2,3) and any(health.get(k)!="OK" for k in ("EIA_OIL","EIA_GAS")):fallback.append("12:00")
+        if health.get("FED")!="OK":fallback.append("14:00")
+        if any(at<event_at(d,s) and event_at(d,s).astimezone(timezone.utc).date()==utc_day for s in fallback):return .60
     return 0.0
 
 def main():
