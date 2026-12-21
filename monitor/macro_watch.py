@@ -462,31 +462,22 @@ def watch(db,at=None,wait=True):
 
 
 def reserved_budget(cal,at):
-    """Preserve capacity for one important scheduled release, not extra spend.
-    Confirmed releases get a reserve. Inaccessible calendars only use narrow
-    conventional probe windows; they do not assert a publication.
+    """Short reserve for a confirmed imminent release, never a speculative slot.
+
+    Missing calendars still receive direct probes, but cannot lock a whole day.
+    The existing database RPC remains the overall spending ceiling.
     """
-    loc=at.astimezone(NY)
     utc_day=at.astimezone(timezone.utc).date()
-    # Reserve for the next release in the *same UTC budget day*.
     for row in cal.get("entries",[]):
+        if row.get("probe_only") or not row.get("source"):continue
+        family=str(row.get("group","")).split("_")[0]
+        if cal.get("health",{}).get(row.get("group"),cal.get("health",{}).get(family))!="OK":continue
         try:t=datetime.fromisoformat(row["scheduled_at"])
         except (ValueError,TypeError,KeyError):continue
-        if at<t and t.astimezone(timezone.utc).date()==at.astimezone(timezone.utc).date():return .60
-    # At Sunday evening UTC the Monday US session shares the UTC budget day
-    # only when local time has already crossed UTC midnight. Avoid guessing
-    # holidays: reserve conservatively for common windows on missing calendars.
-    # A UTC day starts during the preceding US evening. Evaluate that UTC
-    # day's actual NY release slots even before local midnight.
-    health=cal.get("health",{})
-    d=utc_day
-    if d.weekday()<=4:
-        fallback=[]
-        if any(health.get(k)!="OK" for k in ("BLS","BEA","CENSUS")):fallback.append("10:00")
-        if d.weekday() in (2,3) and any(health.get(k)!="OK" for k in ("EIA_OIL","EIA_GAS")):fallback.append("12:00")
-        if health.get("FED")!="OK":fallback.append("14:00")
-        if any(at<event_at(d,s) and event_at(d,s).astimezone(timezone.utc).date()==utc_day for s in fallback):return .60
+        if t.tzinfo is None:continue
+        if timedelta(0)<t-at<=timedelta(hours=2) and t.astimezone(timezone.utc).date()==utc_day:return .60
     return 0.0
+
 
 def main():
     parser=argparse.ArgumentParser()
