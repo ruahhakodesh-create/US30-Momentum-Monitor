@@ -46,6 +46,32 @@ class FastMacroTests(unittest.TestCase):
         d2=m.parse_eia_oil_csv(csv,self.target,self.at,self.gas)
         self.assertEqual(d2["publication_time"],"2026-12-23")
         self.assertEqual(event_key(m.as_event("EIA_OIL",d,self.target,self.at,self.gas)),event_key(m.as_event("EIA_OIL",d2,self.target,self.at,self.gas)))
+    def test_external_cron_preceding_quarter_hour(self):
+        target=datetime(2026,12,23,13,30,tzinfo=timezone.utc)
+        row={"group":"BEA","event":"GDP","scheduled_at":target.isoformat(),"source":m.BEA_SCHEDULE}
+        found,due=m.window(target-timedelta(minutes=14,seconds=25),{"entries":[row],"health":{"BLS":"OK","BEA":"OK","CENSUS":"OK"}})
+        self.assertEqual(found,target)
+        self.assertEqual(due,[row])
+    def test_macro_reserve_uses_utc_budget_date(self):
+        at=datetime(2026,12,23,0,10,tzinfo=timezone.utc)
+        target=datetime(2026,12,23,13,30,tzinfo=timezone.utc)
+        cal={"entries":[{"scheduled_at":target.isoformat()}],"health":{k:"OK" for k in ("BLS","BEA","CENSUS","EIA_OIL","EIA_GAS","FED")}}
+        self.assertEqual(m.reserved_budget(cal,at),.60)
+        self.assertEqual(m.reserved_budget(cal,target+timedelta(seconds=1)),0)
+        self.assertEqual(m.reserved_budget({**cal,"entries":[]},at),0)
+        self.assertEqual(m.reserved_budget({"entries":[],"health":{}},at),.60)
+    def test_fed_monthly_calendar(self):
+        html="<h4>December 2026</h4><h4>FOMC Meetings</h4><h6>Time:</h6><h6>Release Date(s):</h6><p>2:00 p.m.</p><p>FOMC Minutes</p><p>Meeting of December 8-9</p><p>30</p><p>2:30 p.m.</p><p>FOMC Press Conference</p><p>9</p><p>2:00 p.m.</p><p>FOMC Meeting</p><p>Two-day meeting</p><p>9</p><h4>Board Meetings</h4>"
+        with patch("monitor.macro_watch.get",return_value=(html,"OK")):
+            rows,status=m.fed_calendar(self.at)
+        self.assertEqual(status,"OK")
+        self.assertEqual({r["scheduled_at"] for r in rows},{"2026-12-30T14:00:00-05:00","2026-12-09T14:00:00-05:00"})
+    def test_oil_fallback_csv_without_guessing(self):
+        csv="Release_Date,Date,Description,Sourcekey,Frequency,Value,Units,Suppression_Flag\n2026-12-23,2026-12-18,Crude oil,WCESTUS1,Weekly,420000,thousand barrels,\n"
+        with patch("monitor.macro_watch.get",side_effect=[("invalid report","OK"),(csv,"OK")]):
+            rows,status=m.probe("EIA_OIL",self.target,self.gas,self.at)
+        self.assertEqual(status,"OK")
+        self.assertEqual(rows[0]["url"],m.EIA_OIL_CSV)
     def test_direct_evidence_refuses_other_host(self):
         d={"url":"https://evil.example/data","title":"EIA","excerpt":"data","reference_period":"2026-12-18","publication_precision":"API_OBSERVED_AT"}
         row=m.as_event("EIA_GAS",d,self.target,self.at,self.gas)
