@@ -505,6 +505,8 @@ def verify_batch(db,batch,recent,fund,_direct=None):
         # model publication date is therefore valid when direct evidence exists.
         observed_doc=next((x for x in direct[r["event_key"]] if x.get("origin") in ("DIRECT_BLS_API","DIRECT_MACRO_RELEASE") and x.get("publication_precision")=="API_OBSERVED_AT" and normalized_url(x["url"]) in {normalized_url(u) for u in matched}),None)
         if observed_doc:fact_time=observed_doc["observed_at"]
+        exact_doc=next((x for x in direct[r["event_key"]] if x.get("origin")=="DIRECT_MACRO_RELEASE" and x.get("publication_time") and normalized_url(x["url"]) in {normalized_url(u) for u in matched}),None)
+        if exact_doc:fact_time=exact_doc["publication_time"]
         precision=None
         if status=="verified":
             try:
@@ -835,8 +837,9 @@ def run_monitor(db,mode,collect=True):
         urgent_rows=[{**r,"status":"candidate","payload":{**r["payload"],"priority":"H","triage_version":1,"group_key":r["event_key"]},"updated_at":stamp()} for r in urgent]
         if urgent_rows:save_reviews(db,urgent_rows);reviews.extend(urgent_rows)
         pending=[r for r in pending if r["event_key"] not in urgent_keys]
+        priority_cycle=fast_only or bool(urgent_rows) or any(r["status"]=="candidate" and macro_watch.direct_evidence(r) for r in reviews)
         classified=0
-        if not fast_only:
+        if not priority_cycle:
             for start in range(0,min(len(pending),CLASSIFY_PER_RUN),CLASSIFY_BATCH):
                 batch=pending[start:start+CLASSIFY_BATCH]
                 reviews.extend(classify(db,batch,recent));classified+=len(batch)
@@ -847,20 +850,20 @@ def run_monitor(db,mode,collect=True):
                 replacement={**r,"status":"candidate","payload":{**r["payload"],"direct_retry":True},"updated_at":stamp()}
                 save_reviews(db,[replacement]);reviews[k]=replacement
         candidates=[r for r in reviews if r["status"]=="candidate"]
-        triaged=candidates if fast_only else triage_candidates(db,candidates,recent,fund)
+        triaged=candidates if priority_cycle else triage_candidates(db,candidates,recent,fund)
         changed_reviews={r["event_key"]:r for r in triaged}
         reviews=[changed_reviews.get(r["event_key"],r) for r in reviews]
         reviews=resolve_verified_groups(db,reviews)
         candidates=[r for r in reviews if r["status"]=="candidate"]
         representatives=candidate_representatives(candidates)
-        if fast_only:representatives=[r for r in representatives if macro_watch.direct_evidence(r)]
+        if priority_cycle:representatives=[r for r in representatives if macro_watch.direct_evidence(r)]
         representatives.sort(key=lambda r:(not bool(macro_watch.direct_evidence(r)),not bool(sec_direct_evidence(r,fund) or bls.direct_evidence(r)),r["payload"].get("priority")!="H",r["payload"].get("source_type")!="OFFICIAL"))
         updates={}
         verification_errors=[]
         # Bootstrap once from actual verified evidence; do not spend the
         # remaining daily budget verifying every lower-priority headline first.
         # Subsequent executions continue the unresolved queue.
-        initial_ready=not fast_only and not prev and unreviewed==0 and bool(verified_context(reviews))
+        initial_ready=not priority_cycle and not prev and unreviewed==0 and bool(verified_context(reviews))
         verify_limit=0 if initial_ready else 6
         budget_deferred=False
         recent_cost=db.get("api_calls",{"stage":"eq.analysis","status":"eq.COMPLETED","order":"created_at.desc","limit":"1","select":"reserve_usd"})
