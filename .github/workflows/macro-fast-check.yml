@@ -1,7 +1,7 @@
 name: US30 fast macro validation
 on:
   push:
-    branches: [fast-macro-release]
+    branches: [cron-macro-audit]
     paths: ['.github/workflows/macro-fast-check.yml']
   workflow_dispatch:
 permissions:
@@ -20,5 +20,10 @@ jobs:
       - run: python -m compileall -q monitor tests
       - run: python -m unittest discover -s tests -v
       - run: python -m monitor.macro_watch --probe
+      - run: node --check dashboard/api/state.js
+      - name: Validate browser script and workflow
+        run: |
+          python -c "from pathlib import Path; s=Path('dashboard/index.html').read_text(); Path('/tmp/us30-ui.js').write_text(s.split('<script>')[1].split('</script>')[0]); assert 'schedule:' not in Path('.github/workflows/macro-fast.yml').read_text(); assert 'macro_watch.watch(db)' in Path('monitor/run.py').read_text()"
+          node --check /tmp/us30-ui.js
 
 # Revalidate modern petroleum report links and priority fallback.
