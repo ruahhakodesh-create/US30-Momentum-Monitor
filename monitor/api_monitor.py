@@ -820,8 +820,28 @@ def materiality_gate(db,fund,prev,active,new,reviews,delta,fp,coverage):
              "weights":{x["ticker"]:round(x["weight"],6) for x in fund["rows"]},
              "material_fundamental_change":bool(delta),"fundamental_delta":delta,
              "coverage_counts":{k:coverage.get(k) for k in ("unreviewed","pending_groups","high_priority_groups","unverified_count")}}
+    # Use short, reversible reference IDs instead of asking the model to
+    # reproduce 64-character hashes in several different namespaces.
+    evidence_ids={f"E{i}":k for i,k in enumerate(sorted(active_by))}
+    blocker_ids={f"B{i}":r["event_key"] for i,r in enumerate(blocker_rows)}
+    e_alias={v:k for k,v in evidence_ids.items()}
+    b_alias={v:k for k,v in blocker_ids.items()}
+    payload["eligible_evidence_ids"]=[e_alias[k] for k in eligible]
+    payload.pop("eligible_evidence_keys")
+    payload["allowed_evidence_ids"]=[e_alias[k] for k in sorted(allowable)]
+    payload["verified_facts"]=[{**{k:v for k,v in fact.items() if k!="event_key"},"id":e_alias[fact["event_key"]]} for fact in active]
+    payload["unresolved_candidates"]=[{**{k:v for k,v in row.items() if k!="event_key"},"id":b_alias[row["event_key"]]} for row in blocker_rows]
+    payload["resolved_blockers"]=[{"status":r["status"],"evidence_id":e_alias.get(r.get("verified_duplicate_of",r["event_key"]))} for r in resolved]
+    for a in prior["assessments"]:
+        a["evidence_ids"]=[e_alias[k] for k in a.pop("event_keys",[]) or [] if k in e_alias]
+    prompt=prompt.replace("blocking_keys","blocking_ids").replace("evidence_keys","evidence_ids")
+    prompt+="\nUżywaj wyłącznie krótkich identyfikatorów E0, E1 itd. z allowed_evidence_ids oraz B0, B1 itd. z unresolved_candidates. Nie zwracaj tickerów, opisów ani identyfikatorów spoza tych list. Jeśli nie potrafisz przypisać konkretnego blokera do identyfikatora B, zwróć pustą listę blocking_ids. Dla NEW_EVIDENCE wybierz wyłącznie identyfikatory z eligible_evidence_ids."
     result,_=api_request(db,LUNA,"materiality_gate",prompt,payload,1600)
-    verdict=materiality.validate_verdict(result,allowable,blocker_keys,bool(resolved),bool(delta))
+    verdict=materiality.decode_verdict(result,evidence_ids,blocker_ids,allowable,bool(resolved),bool(delta))
+    if verdict["discarded_blocker_ids"]:
+        # Keep still-unresolved previously tracked blockers if the model
+        # provided malformed optional references, without inventing new ones.
+        verdict["blocking_keys"]=sorted(set(verdict["blocking_keys"])|(tracked&blocker_keys))
     if verdict["action"]=="ANALYZE" and verdict["basis"]=="NEW_EVIDENCE" and not set(verdict["evidence_keys"]).issubset(set(eligible)):
         raise RuntimeError("Materiality escalation without eligible new evidence")
     state={"previous_id":previous_id,"input_hash":key,"verdict":verdict,
