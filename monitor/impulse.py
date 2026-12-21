@@ -180,7 +180,7 @@ def reaction_state(db,signal,at=None):
     direction=signal["direction"]
     if direction not in SIGNS:return {**base,"status":"NO_DIRECTION"}
     chosen,status=choose_event(aa,weights,events,direction)
-    if not chosen:return {**base,"status":status}
+    if not chosen:return {**base,"status":status,"risk":"ELEVATED" if base["risk"]=="LOW" else base["risk"]}
     try:observed=load_reaction(db,chosen,at)
     except Exception:observed={"status":"PRICE_READ_ERROR"}
     base.update(observed,event_key=chosen["event_key"],event_share=round(chosen["share"],4),
@@ -196,6 +196,8 @@ def reaction_state(db,signal,at=None):
         # A price contradiction suspends an information signal; never
         # creates the opposite directional signal or claims the news false.
         base.update(effective_direction="NO_DATA",risk="HIGH",strength="UNKNOWN")
+    elif observed["status"] not in ("ALIGNED_REACTION","CONTINUING_REACTION") and base["risk"]=="LOW":
+        base["risk"]="ELEVATED"
     return base
 
 def refresh(db,signal,at=None):
@@ -211,7 +213,9 @@ def refresh(db,signal,at=None):
     if signal and signal["evidence"].get("methodology")==VERSION:
         fields=("effective_direction","risk","strength")
         reference=old if old.get("analysis_id")==signal["id"] else {"effective_direction":signal["direction"],"risk":signal["risk"],"strength":signal["strength"]}
-        if any(state.get(k)!=reference.get(k) for k in fields):
+        changed=any(state.get(k)!=reference.get(k) for k in fields)
+        state["transition_at"]=at.isoformat() if changed else old.get("transition_at",signal["asof"]) if old.get("analysis_id")==signal["id"] else signal["asof"]
+        if changed:
             history.append({"analysis_id":signal["id"],"asof":at.isoformat(),"direction":state["effective_direction"],
                "risk":state["risk"],"strength":state["strength"],"status":state["status"],"event_key":state.get("event_key"),
                "current_pct":state.get("current_pct"),"suspended_until_new_analysis":bool(state.get("suspended_until_new_analysis"))})
