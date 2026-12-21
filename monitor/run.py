@@ -18,6 +18,20 @@ def main():
             d=summary["daily"]
             if not d["weights_complete"] or any(n<30 for n in d["coverage"].values()) or d["roster_status"]=="FALLBACK_UNVERIFIED":status="PARTIAL"
         if a.mode in ("market","all"):
+            # Existing external cron dispatches the preceding 15-minute cycle.
+            # Capture before broad collection, inside the existing collector lock.
+            from . import macro_watch
+            try:
+                watched=macro_watch.watch(db)
+                summary["macro_watch"]={k:watched.get(k) for k in ("status","target","events","completed_at","sources")}
+                if watched.get("events"):
+                    from .api_monitor import run_monitor
+                    fstat,freport=run_monitor(db,"fast",collect=False)
+                    summary["fast_macro_analysis"]={"status":fstat,"analysis":freport.get("analysis"),"error":freport.get("error")}
+                    if fstat!="OK":status="PARTIAL"
+            except Exception as e:
+                summary["macro_watch"]={"status":"ERROR","error":type(e).__name__}
+                status="PARTIAL"
             from .api_monitor import collect_market
             from .market import HEALTHY_SOURCE_STATES
             summary["market"]=collect_market(db)
