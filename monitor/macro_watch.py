@@ -106,7 +106,12 @@ def bls_calendar(at):
                 if cells[2].startswith(label):
                     rows.append(calendar_row("BLS_"+group,cells[2],when,url))
         # Never accept a blank/stale mirror as proof of no scheduled releases.
-        if valid:return rows,"OK"
+        if valid:
+            if host!="www.bls.gov":
+                modified=re.search(r"Last Modified Date:\s*("+DATE_RE+r")"," ".join(soup.stripped_strings),re.I)
+                modified_day=parse_day(modified.group(1)) if modified else None
+                if not modified_day or (local.date()-modified_day).days>60:return rows,"STALE_MIRROR"
+            return rows,"OK"
     return [],"UNAVAILABLE"
 
 def bea_calendar(at):
@@ -178,33 +183,32 @@ def eia_calendar(at,group):
     return rows,"OK"
 
 def fed_calendar(at):
-    html,status=get(FED_CAL)
-    if not html:return [],status
-    soup=plain(html);rows=[];valid=0
     local=at.astimezone(NY)
-    # Calendar has day headings (e.g. Wed12/30); read only the content
-    # until the next heading. Do not infer a meeting date from an old statement.
-    for h in soup.find_all(["h3","h4","h5"]):
-        m=re.fullmatch(r"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s*(\d{1,2})/(\d{1,2})"," ".join(h.stripped_strings),re.I)
-        if not m:continue
-        try:day=date(local.year,int(m.group(1)),int(m.group(2)))
+    url=f"https://www.federalreserve.gov/newsevents/{local.year}-{local.strftime('%B').lower()}.htm"
+    html,status=get(url)
+    if not html:return [],status
+    # The current Fed calendar is a monthly list, not weekday headings.
+    # Restrict parsing to the FOMC section; date cells are explicit day numbers.
+    soup=plain(html)
+    lines=list(soup.stripped_strings)
+    if not any(f"{local.strftime('%B')} {local.year}"==x for x in lines):return [],"UNPARSED"
+    try:start=lines.index("FOMC Meetings")+1
+    except ValueError:return [],"OK"
+    end=next((k for k in range(start,len(lines)) if lines[k] in ("Board Meetings","Statistical Releases","Other","Speeches","Testimony","Announcements")),len(lines))
+    section=lines[start:end]
+    rows=[]
+    for n,line in enumerate(section):
+        if not re.fullmatch(r"2:00\s*p\.?m\.?",line,re.I):continue
+        stop=next((k for k in range(n+1,len(section)) if re.fullmatch(TIME_RE,section[k],re.I)),len(section))
+        block=section[n+1:stop]
+        if not any(re.fullmatch(r"FOMC (Meeting|Minutes)",v,re.I) for v in block):continue
+        days=[int(v) for v in block if re.fullmatch(r"\d{1,2}",v)]
+        if len(days)!=1:continue
+        try:day=date(local.year,local.month,days[0])
         except ValueError:continue
-        if abs((day-local.date()).days)>45:continue
-        valid+=1
-        texts=[]
-        for node in h.find_all_next(["h3","h4","h5","p","div"]):
-            if node.name in ("h3","h4","h5") and re.fullmatch(r"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s*\d{1,2}/\d{1,2}"," ".join(node.stripped_strings),re.I):break
-            if node.name=="div" and node.find(["h3","h4","h5","p","div"]):continue
-            t=" ".join(node.stripped_strings)
-            if t and len(t)<800:texts.append(t)
-            if len(texts)>100:break
-        joined=" ".join(texts)
-        if re.search(r"FOMC (?:Minutes|Meeting|Statement)|Federal Open Market Committee",joined,re.I) and re.search(r"2:00\s*p\.?m\.?",joined,re.I):
-            rows.append(calendar_row("FED","FOMC statement/minutes",event_at(day,"14:00"),FED_CAL))
-    # A parsed listing may omit future months. If today has no row, keep
-    # conservative fallback for Fed; other calendars are explicit schedules.
-    if not rows:return [],"UNPARSED_OR_NO_FOMC"
-    return rows,"OK"
+        name="FOMC Minutes" if any(v=="FOMC Minutes" for v in block) else "FOMC monetary policy statement"
+        rows.append(calendar_row("FED",name,event_at(day,"14:00"),url))
+    return rows,"OK" if rows else "UNPARSED"
 
 def calendar(db,at,refresh=False):
     prior=sources.state(db,CAL_KEY)
@@ -250,7 +254,7 @@ def window(at,cal):
         # If publisher calendar inaccessible, allow the two holiday/normal
         # windows but only admit an actually current observation.
         for g in ("EIA_OIL","EIA_GAS"):
-            if health.get(g)!="OK" and loc.weekday() in (2,3,4):fallback.append(g)
+            if health.get(g)!="OK" and ((g=="EIA_OIL" and ((loc.weekday()==2 and slot=="10:30") or (loc.weekday()==3 and slot=="12:00"))) or (g=="EIA_GAS" and ((loc.weekday()==3 and slot=="10:30") or (loc.weekday() in (2,4) and slot=="12:00")))):fallback.append(g)
     groups={r["group"] for r in due}
     due.extend({"group":g,"event":g+" release probe","scheduled_at":target.isoformat(),"source":None,"probe_only":True} for g in fallback if g not in groups)
     return target,due
@@ -418,6 +422,10 @@ def watch(db,at=None,wait=True):
     target,due=window(at,cal)
     result={"at":at.isoformat(),"target":target.isoformat() if target else None,"calendar_health":cal.get("health"),"status":"NO_SCHEDULED_WINDOW","events":0,"sources":{}}
     if not target or not due:return result
+    # Do not pay runner minutes to wait for speculative releases. Oil standard
+    # Wednesday window is an explicitly documented exception to this rule.
+    if target>now() and all(r.get("probe_only") for r in due) and not any(r["group"]=="EIA_OIL" and target.astimezone(NY).weekday()==2 and target.strftime("%H:%M")=="10:30" for r in due):
+        return {**result,"status":"UNCONFIRMED_SLOT_WAIT_FOR_CRON"}
     prior=sources.state(db,KEY)
     if prior.get("target")==target.isoformat() and prior.get("status")=="CAPTURED" and not any(v.get("status") not in ("OK","HTTP_403","HTTP_429") for v in prior.get("sources",{}).values()):
         return {**result,"status":"ALREADY_CAPTURED"}
@@ -472,6 +480,7 @@ def reserved_budget(cal,at):
         health=cal.get("health",{})
         if any(health.get(k)!="OK" for k in ("BLS","BEA","CENSUS")) and loc.time()<time(10,0):return .60
         if loc.weekday() in (2,3) and any(health.get(k)!="OK" for k in ("EIA_OIL","EIA_GAS")) and loc.time()<time(12,0):return .60
+        if health.get("FED")!="OK" and loc.time()<time(14,0):return .60
     return 0.0
 
 def main():
@@ -480,7 +489,7 @@ def main():
     a=parser.parse_args()
     if a.probe:
         at=now()
-        for name,f in (("BLS",bls_calendar),("BEA",bea_calendar),("CENSUS",census_calendar),("EIA_OIL",lambda t:eia_calendar(t,"EIA_OIL")),("EIA_GAS",lambda t:eia_calendar(t,"EIA_GAS"))):
+        for name,f in (("BLS",bls_calendar),("BEA",bea_calendar),("CENSUS",census_calendar),("FED",fed_calendar),("EIA_OIL",lambda t:eia_calendar(t,"EIA_OIL")),("EIA_GAS",lambda t:eia_calendar(t,"EIA_GAS"))):
             rows,status=f(at)
             upcoming=[r for r in rows if at<=datetime.fromisoformat(r["scheduled_at"])<=at+timedelta(days=7)]
             print("CALENDAR",name,status,json.dumps(upcoming,ensure_ascii=False),flush=True)
