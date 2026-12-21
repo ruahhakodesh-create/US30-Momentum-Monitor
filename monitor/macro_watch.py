@@ -26,7 +26,8 @@ FEEDS={
 }
 HOSTS={"BEA":{"bea.gov","www.bea.gov","apps.bea.gov"},"CENSUS":{"census.gov","www.census.gov"},"FED":{"federalreserve.gov","www.federalreserve.gov"}}
 EIA_GAS="https://ir.eia.gov/ngs/wngsr.txt"
-EIA_OIL="https://ir.eia.gov/wpsr/table1.csv"
+EIA_OIL="https://ir.eia.gov/wpsr/summary.txt"
+EIA_OIL_CSV="https://ir.eia.gov/wpsr/psw01.2.csv"
 EIA_GAS_REPORT="https://ir.eia.gov/ngs/ngs.html"
 EIA_OIL_REPORT="https://www.eia.gov/petroleum/supply/weekly/"
 EIA_SCHEDULES={"EIA_GAS":"https://ir.eia.gov/ngs/schedule.html","EIA_OIL":"https://www.eia.gov/petroleum/supply/weekly/schedule.php"}
@@ -58,7 +59,7 @@ def get(url,hosts=None):
                 for chunk in r.iter_content(65536):
                     raw.extend(chunk)
                     if len(raw)>MAX_BYTES:return None,"RESPONSE_TOO_LARGE"
-                return bytes(raw).decode(r.encoding or "utf-8",errors="replace"),"OK"
+                return bytes(raw).decode("utf-8-sig" if bytes(raw).startswith(b"\xef\xbb\xbf") else (r.encoding or "utf-8"),errors="replace"),"OK"
         return None,"REDIRECT_LIMIT"
     except Exception as e:return None,type(e).__name__
 
@@ -327,6 +328,30 @@ def csv_dates(text):
             except ValueError:pass
     return result
 
+def parse_eia_oil_summary(text,target,at,scheduled):
+    if at<target or "<html" in text[:500].lower():return None
+    match=re.search(r"(?:for the )?week ending\s+("+DATE_RE+r")",text,re.I)
+    ref=parse_day(match.group(1)) if match else None
+    if ref!=week_ref(target,scheduled):return None
+    if not re.search(r"commercial crude oil inventories.{0,200}?\d[\d,.]*\s+million barrels",text,re.I|re.S):return None
+    return {"title":"EIA petroleum stocks — week ending "+ref.isoformat(),"url":EIA_OIL,"excerpt":text.strip()[:8500],
+            "publication_time":None,"publication_precision":"API_OBSERVED_AT","reference_period":ref.isoformat()}
+
+def parse_eia_oil_csv(text,target,at,scheduled):
+    if at<target:return None
+    ref=week_ref(target,scheduled)
+    day=target.astimezone(NY).date().isoformat()
+    rows=list(csv.DictReader(io.StringIO(text.lstrip("\ufeff"))))
+    selected=[]
+    ids={"WCESTUS1","WGTSTUS1","WDISTUS1","WCRFPUS2","WCESCUS2","WCRRIUS2"}
+    for row in rows:
+        if row.get("Release_Date")!=day or row.get("Date")!=ref.isoformat() or row.get("Frequency")!="Weekly" or row.get("Sourcekey") not in ids:continue
+        if sources.num(row.get("Value")) is None:continue
+        selected.append({k:row.get(k) for k in ("Release_Date","Date","Description","Sourcekey","Frequency","Value","Units")})
+    if not any(r["Sourcekey"]=="WCESTUS1" for r in selected):return None
+    return {"title":"EIA petroleum stocks — week ending "+ref.isoformat(),"url":EIA_OIL_CSV,
+            "excerpt":json.dumps(selected,ensure_ascii=False),"publication_time":day,"publication_precision":"DATE","reference_period":ref.isoformat()}
+
 def parse_eia_oil(text,target,at,scheduled):
     if at<target or "<html" in text[:500].lower():return None
     lines=list(csv.reader(io.StringIO(text.lstrip("\ufeff"))))
@@ -350,14 +375,15 @@ def probe(group,target,scheduled,at):
         u=EIA_GAS if group=="EIA_GAS" else EIA_OIL
         text,status=get(u,{"ir.eia.gov"})
         if not text:return [],status
-        doc=(parse_eia_gas if group=="EIA_GAS" else parse_eia_oil)(text,target,at,scheduled)
+        doc=(parse_eia_gas if group=="EIA_GAS" else parse_eia_oil_summary)(text,target,at,scheduled)
         return ([doc] if doc else []),"OK" if doc else "NOT_CURRENT_RELEASE"
     return [],"UNSUPPORTED"
 
 def as_event(group,doc,target,at,scheduled):
     # Same reference period/source is idempotent across retries. Ordinary
     # BLS API revisions have their own distinct transition identifiers.
-    uid=hashlib.sha256(json.dumps([group,doc["url"],doc.get("reference_period"),doc.get("publication_time"),doc["title"]],sort_keys=True).encode()).hexdigest()
+    identity=[group,doc.get("reference_period")] if group in ("EIA_OIL","EIA_GAS") and doc.get("reference_period") else [group,doc["url"],doc.get("reference_period"),doc.get("publication_time"),doc["title"]]
+    uid=hashlib.sha256(json.dumps(identity,sort_keys=True).encode()).hexdigest()
     published=doc.get("publication_time") or at.isoformat()
     evidence={**doc,"group":group,"scheduled_at":target.isoformat(),"schedule_source":scheduled.get("source"),
               "observed_at":at.isoformat(),"origin":"DIRECT_MACRO_RELEASE","schedule_confirmed":not scheduled.get("probe_only",False)}
@@ -370,7 +396,7 @@ def direct_evidence(row):
     p=row.get("payload") or {};e=p.get("macro_release_evidence")
     if p.get("feed")!="macro_release" or p.get("source_type")!="OFFICIAL" or not isinstance(e,dict):return []
     g=e.get("group");u=e.get("url");host=urlsplit(u or "").hostname
-    valid=(g in HOSTS and host in HOSTS[g]) or (str(g).startswith("BLS_") and host in BLS_HOSTS) or (g=="EIA_GAS" and u==EIA_GAS) or (g=="EIA_OIL" and u==EIA_OIL)
+    valid=(g in HOSTS and host in HOSTS[g]) or (str(g).startswith("BLS_") and host in BLS_HOSTS) or (g=="EIA_GAS" and u==EIA_GAS) or (g=="EIA_OIL" and u in (EIA_OIL,EIA_OIL_CSV))
     if not valid or not e.get("excerpt") or e.get("origin")!="DIRECT_MACRO_RELEASE":return []
     try:
         observed=datetime.fromisoformat(e["observed_at"])
@@ -402,7 +428,7 @@ def watch(db,at=None,wait=True):
                 for doc in docs:
                     observed=now()
                     e=as_event(g,doc,target,observed,groups[g]);events[e["id"]]=e
-                if docs:pending.discard(g)
+                if docs or "HTTP_403" in status or "HTTP_429" in status:pending.discard(g)
         # Store immediately, before any paid analysis or remaining retries.
         if events:
             sources.upsert_events(db,list(events.values()))
@@ -423,7 +449,7 @@ def main():
             rows,status=f(at)
             upcoming=[r for r in rows if at<=datetime.fromisoformat(r["scheduled_at"])<=at+timedelta(days=7)]
             print("CALENDAR",name,status,json.dumps(upcoming,ensure_ascii=False),flush=True)
-        for label,url in (("EIA_GAS",EIA_GAS),("EIA_OIL",EIA_OIL),("EIA_GAS_REPORT",EIA_GAS_REPORT)):
+        for label,url in (("EIA_GAS",EIA_GAS),("EIA_OIL_SUMMARY",EIA_OIL),("EIA_OIL_CSV",EIA_OIL_CSV),("EIA_GAS_REPORT",EIA_GAS_REPORT)):
             text,status=get(url,{"ir.eia.gov"})
             print("TRANSPORT",label,status,"bytes",len(text or ""),"sample",repr((text or "")[:450]) if status=="OK" and label!="EIA_GAS_REPORT" else "",flush=True)
         return
