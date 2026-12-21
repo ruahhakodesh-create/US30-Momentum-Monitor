@@ -1,0 +1,120 @@
+import unittest
+from unittest.mock import patch,Mock
+from datetime import datetime,timedelta,timezone
+from monitor import impulse as p,api_monitor as m
+from monitor.market import lead_contracts
+
+def assessment(ticker,d="UP",n=3,key="e",fundamental=None):
+    f=fundamental or d
+    strength=lambda x:n if x in ("UP","DOWN") else 0 if x=="NEUTRAL" else None
+    return {"ticker":ticker,"fundamental":f,"daily":d,"combined":d,
+            "fundamental_impact":strength(f),"daily_impact":strength(d),"combined_impact":strength(d),
+            "fundamental_reason":"documented background","daily_reason":"verified event","combined_reason":"net effect",
+            "impulse_event_key":key if d in ("UP","DOWN") else None,"event_keys":[key] if d in ("UP","DOWN") else []}
+class ImpulseTests(unittest.TestCase):
+    def setUp(self):
+        self.t=datetime(2026,12,21,12,tzinfo=timezone.utc)
+        self.at=self.t+timedelta(minutes=50)
+        self.sym=lead_contracts(self.at)["YM=F"]
+        self.events=[{"event_key":"e","fact_time":self.t.isoformat(),"fact_time_precision":"TIMESTAMP"}]
+        self.aa=[assessment("A"),assessment("B"),assessment("C","NEUTRAL",0)]
+        self.weights={"A":.3,"B":.25,"C":.45}
+    def bars(self,early=100.3,later=100.3,skip=None):
+        rows=[]
+        for i in range(0,51,5):
+            if i==skip:continue
+            val=100 if i==0 else early if i<=15 else later
+            rows.append({"symbol":self.sym,"bar_end":(self.t+timedelta(minutes=i)).isoformat(),"price":val})
+        return rows
+    def test_equal_breadth_different_strength(self):
+        aa=[assessment("A","UP",1),assessment("B","DOWN",3),assessment("C","NEUTRAL",0)]
+        w={"A":.4,"B":.4,"C":.2}
+        scores=p.scores(aa,w)
+        self.assertAlmostEqual(scores["combined"]["net"],.4/3-.4)
+        self.assertTrue(p.supports("DOWN",scores))
+        self.assertFalse(p.supports("UP",scores))
+    def test_unknown_is_full_adverse_bound(self):
+        aa=[assessment("A","UP",1),assessment("B","UNKNOWN",None)]
+        w={"A":.7,"B":.3}
+        scores=p.scores(aa,w)
+        self.assertAlmostEqual(scores["combined"]["net"],.7/3)
+        self.assertAlmostEqual(scores["combined"]["unknown_bound"],.3)
+        self.assertFalse(p.supports("UP",scores))
+    def test_validate_rejects_missing_invalid_and_invented_impacts(self):
+        p.validate_scores(self.aa,self.events)
+        for changes in ({"daily_impact":True},{"daily_impact":4},{"daily_impact":0},{"impulse_event_key":"fake"}):
+            with self.subTest(changes=changes):
+                with self.assertRaises(RuntimeError):p.validate_scores([{**self.aa[0],**changes}],self.events)
+        with self.assertRaises(RuntimeError):p.validate_scores([{k:v for k,v in self.aa[0].items() if k!="combined_impact"}],self.events)
+        with self.assertRaises(RuntimeError):p.validate_scores([{**self.aa[2],"daily_impact":1}],self.events)
+    def test_absorption_requires_material_early_reaction_and_flat_followthrough(self):
+        result=p.observe_reaction(self.bars(),self.t.isoformat(),self.at.isoformat(),self.sym,"UP")
+        self.assertEqual(result["status"],"POSSIBLY_ABSORBED")
+        self.assertEqual(result["factor"],.5)
+        self.assertAlmostEqual(result["current_pct"],.3)
+        self.assertEqual(p.observe_reaction(self.bars(later=100.6),self.t,self.at,self.sym,"UP")["status"],"CONTINUING_REACTION")
+        self.assertEqual(p.observe_reaction(self.bars(early=100.05,later=100.08),self.t,self.at,self.sym,"UP")["status"],"NO_CLEAR_REACTION")
+    def test_reversal_and_retracement(self):
+        for later,expected in ((99.6,"OPPOSITE_REACTION"),(100.1,"RETRACED_REACTION")):
+            self.assertEqual(p.observe_reaction(self.bars(later=later),self.t,self.at,self.sym,"UP")["status"],expected)
+        self.assertEqual(p.observe_reaction(self.bars(early=99.7,later=99.7),self.t,self.at,self.sym,"DOWN")["status"],"POSSIBLY_ABSORBED")
+    def test_missing_time_gaps_stale_future_contract(self):
+        self.assertEqual(p.observe_reaction(self.bars(skip=5),self.t,self.at,self.sym,"UP")["status"],"NONCONTIGUOUS_BARS")
+        self.assertEqual(p.observe_reaction(self.bars(),self.t,self.at+timedelta(minutes=26),self.sym,"UP")["status"],"STALE_OR_MISSING_PRICE")
+        self.assertEqual(p.observe_reaction(self.bars(),self.t,self.at,"YM=F","UP")["status"],"UNAVAILABLE_CONTRACT")
+        self.assertEqual(p.observe_reaction(self.bars(),self.t+timedelta(hours=1),self.at,self.sym,"UP")["status"],"UNAVAILABLE_EVENT_TIME")
+        self.assertEqual(p.observe_reaction(self.bars(),self.t,self.t+timedelta(minutes=10),self.sym,"UP")["status"],"WAITING_POST_EVENT_BARS")
+    def test_choose_dominant_and_avoid_overlap_or_date_only(self):
+        chosen,status=p.choose_event(self.aa,self.weights,self.events,"UP")
+        self.assertEqual(status,"OK")
+        self.assertEqual(chosen["event_key"],"e")
+        self.assertEqual(p.choose_event(self.aa,self.weights,[{**self.events[0],"fact_time_precision":"DATE"}],"UP")[1],"PUBLICATION_TIME_UNKNOWN")
+        aa=[*self.aa[:2],assessment("C","DOWN",1,"other")]
+        events=[*self.events,{"event_key":"other","fact_time":(self.t+timedelta(minutes=5)).isoformat(),"fact_time_precision":"TIMESTAMP"}]
+        self.assertEqual(p.choose_event(aa,self.weights,events,"UP")[1],"OVERLAPPING_EVENTS")
+        self.assertEqual(p.choose_event([assessment("A"),assessment("B","NEUTRAL"),assessment("C","NEUTRAL")],self.weights,self.events,"UP")[1],"NO_DOMINANT_INDEX_EVENT")
+    def test_attenuation_changes_only_linked_same_direction_and_not_fundamental(self):
+        raw=p.scores(self.aa,self.weights)
+        adjusted=p.scores(self.aa,self.weights,"e",.5,"UP")
+        self.assertAlmostEqual(adjusted["daily"]["net"],raw["daily"]["net"]/2)
+        self.assertAlmostEqual(adjusted["combined"]["net"],raw["combined"]["net"]/2)
+        self.assertEqual(adjusted["fundamental"],raw["fundamental"])
+        aa=[{**self.aa[0],"combined":"DOWN"},*self.aa[1:]]
+        self.assertAlmostEqual(p.scores(aa,self.weights,"e",.5,"UP")["combined"]["down"],.3)
+    def signal(self):
+        return {"id":"s","asof":self.t.isoformat(),"direction":"UP","risk":"LOW","strength":"STRONG",
+                "evidence":{"methodology":p.VERSION,"assessments":self.aa,"index_weights":self.weights,"active_events":self.events}}
+    def test_reaction_suspends_not_reverses_and_is_sticky(self):
+        db=Mock();signal=self.signal();state={}
+        def put(db,k,v):state.update(v)
+        with patch.object(p,"load_reaction",return_value={"status":"OPPOSITE_REACTION","current_pct":-.4}),patch.object(p.sources,"state",side_effect=lambda *a:state),patch.object(p.sources,"put",side_effect=put):
+            first=p.refresh(db,signal,self.at)
+        self.assertEqual(first["effective_direction"],"NO_DATA")
+        self.assertEqual(len(state["history"]),1)
+        with patch.object(p,"load_reaction",return_value={"status":"CONTINUING_REACTION","current_pct":.6}),patch.object(p.sources,"state",side_effect=lambda *a:state),patch.object(p.sources,"put",side_effect=put):
+            second=p.refresh(db,signal,self.at+timedelta(minutes=15))
+            third=p.refresh(db,{**signal,"id":"s2","asof":(self.at+timedelta(minutes=30)).isoformat()},self.at+timedelta(minutes=30))
+        self.assertEqual(second["effective_direction"],"NO_DATA")
+        self.assertTrue(second["suspended_until_new_analysis"])
+        self.assertEqual(third["effective_direction"],"UP")
+    def test_legacy_not_fabricated_and_weak_after_absorption(self):
+        db=Mock()
+        self.assertEqual(p.reaction_state(db,{"id":"old","direction":"UP","evidence":{"methodology":"api_information_v1"}},self.at)["status"],"AWAITING_WEIGHTED_ANALYSIS")
+        aa=[assessment("A"),assessment("B"),assessment("C","UNKNOWN",None)]
+        sig={**self.signal(),"evidence":{**self.signal()["evidence"],"assessments":aa}}
+        with patch.object(p,"load_reaction",return_value={"status":"POSSIBLY_ABSORBED","factor":.5}):
+            state=p.reaction_state(db,sig,self.at)
+        self.assertEqual(state["effective_direction"],"NO_DATA")
+        self.assertGreater(state["raw_scores"]["combined"]["net"],state["raw_scores"]["combined"]["unknown_bound"])
+        self.assertLess(state["adjusted_scores"]["combined"]["net"],state["adjusted_scores"]["combined"]["unknown_bound"])
+    def test_validation_all_30_and_weighted_output(self):
+        tickers=[f"T{i:02}" for i in range(30)]
+        fund={"roster":tickers,"rows":[{"ticker":x,"weight":1/30} for x in tickers]}
+        aa=[assessment(x) for x in tickers]
+        result={"assessments":aa,"direction":"UP","risk":"LOW","strength":"STRONG","headline":"test","reason":"test","fundamental_summary":"test","daily_summary":"test","invalidation":"test","change_event_keys":["e"]}
+        rows,breadth,weighted=m.validate_analysis(result,fund,self.events)
+        self.assertEqual(len(rows),30)
+        self.assertAlmostEqual(weighted["combined"]["net"],1)
+        self.assertTrue(p.supports("UP",weighted))
+        with self.assertRaises(RuntimeError):m.validate_analysis({**result,"assessments":aa[:-1]},fund,self.events)
+if __name__=="__main__":unittest.main()
