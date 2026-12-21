@@ -1,7 +1,7 @@
 name: US30 API code tests
 on:
   push:
-    branches: [main, exa-only]
+    branches: [main, exa-first]
     paths:
       - 'monitor/**'
       - 'tests/**'
@@ -39,7 +39,7 @@ jobs:
     # One release-scoped integration check, not a second scheduler.
     # The existing collector cron remains unchanged. This job uses the
     # collector lock and exactly the same hard database spending limits.
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'Release budget-flow recovery and run one production smoke check'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'Release Exa-first routing and run one production smoke check'
     needs: test
     concurrency:
       group: us30-collector
