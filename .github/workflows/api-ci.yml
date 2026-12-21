@@ -1,7 +1,7 @@
 name: US30 API code tests
 on:
   push:
-    branches: [main, budget-flow-recovery]
+    branches: [main, gate-reference-recovery]
     paths:
       - 'monitor/**'
       - 'tests/**'
