@@ -20,3 +20,5 @@ jobs:
       - run: python -m compileall -q monitor tests
       - run: python -m unittest discover -s tests -v
       - run: python -m monitor.macro_watch --probe
+
+# Revalidate modern petroleum report links and priority fallback.
