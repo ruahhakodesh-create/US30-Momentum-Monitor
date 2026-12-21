@@ -6,7 +6,7 @@ from pathlib import Path
 import requests
 from .common import DB, now, stamp, clean, NY
 from .market import read_feed, news_url, collect_events, HEALTHY_SOURCE_STATES, lead_contracts, summarize_bars
-from . import sources, bls, macro_watch, materiality, wire_exa
+from . import sources, bls, macro_watch, materiality, exa_research
 
 LUNA="gpt-6-luna"
 SOL="gpt-6.2-sol"
@@ -501,7 +501,7 @@ def verify_exa_batch(db,batch,recent,fund):
         # Prefer specific blockers and potential material events; do not
         # search low-priority headlines purely because they exist.
         if r["payload"].get("priority")=="M" and not r["payload"].get("blocker_retry"):continue
-        try:found=wire_exa.exa_search(db,r)
+        try:found=exa_research.exa_search(db,r)
         except Exception:found=[]
         if found:docs[str(i)]=found
     if not docs:return []
@@ -924,11 +924,9 @@ def run_monitor(db,mode,collect=True):
                 health.update(collect_sec_news(db,fund,source_metrics))
                 independent=sources.collect_primary(db,fund["roster"])
                 independent.update(sources.collect_yahoo(db,fund["roster"],mode))
-                try:report["wire_pilot"]=wire_exa.collect_wires(db,fund["roster"])
-                except Exception as exc:report["wire_pilot"]={"status":"OPTIONAL_ERROR","error":type(exc).__name__}
                 # Shadow/optional transport health must not turn a verified
                 # primary-source assessment into NO_DATA.
-                try:report["exa_research"]=wire_exa.get_exa_status(db)
+                try:report["exa_research"]=exa_research.get_exa_status(db)
                 except Exception as exc:report["exa_research"]={"status":"OPTIONAL_ERROR","error":type(exc).__name__}
                 source_metrics.update(independent)
                 health.update({k:v.get("status","UNAVAILABLE") for k,v in independent.items()})
@@ -1166,7 +1164,7 @@ def run_monitor(db,mode,collect=True):
         # RuntimeError strings are internal fixed messages only; do not dump HTTP responses.
     MACRO_RESERVE=0.0;MACRO_PRIORITY=False
     if collect:
-        try:report["exa_research"]=wire_exa.get_exa_status(db)
+        try:report["exa_research"]=exa_research.get_exa_status(db)
         except Exception as exc:report["exa_research"]={"status":"OPTIONAL_ERROR","error":type(exc).__name__}
     db.upsert("api_monitor_runs",[{"id":rid,"captured_at":stamp(),"status":status,"summary":clean(report)}])
     print("API monitor:",status,report.get("analysis",""),report.get("error",""),flush=True)
