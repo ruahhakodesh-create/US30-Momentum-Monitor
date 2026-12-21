@@ -1,7 +1,7 @@
 name: US30 API code tests
 on:
   push:
-    branches: [main, materiality-gate]
+    branches: [main, budget-flow-recovery]
     paths:
       - 'monitor/**'
       - 'tests/**'
