@@ -27,7 +27,7 @@ module.exports=async function handler(req,res) {
       query('api_signals',{select:sigFields,asof:'lt.'+since,order:'asof.desc',limit:'1'}),
       query('api_monitor_runs',{select:'captured_at,status,summary',order:'captured_at.desc',limit:'1'}),
       query('collector_runs',{select:'captured_at,status,mode,summary',order:'captured_at.desc',limit:'1'}),
-      query('api_monitor_control',{select:'key,payload',key:'in.(macro_release_watch,macro_watch_calendar)',limit:'2'})
+      query('api_monitor_control',{select:'key,payload',key:'in.(macro_release_watch,macro_watch_calendar,impulse_monitor)',limit:'3'})
     ]);
     const seen=new Set(), series=[];
     for (const q of quotes) {
@@ -37,7 +37,31 @@ module.exports=async function handler(req,res) {
       series.push({t,v,symbol:q.symbol,status:q.status});
     }
     series.sort((a,b)=>a.t-b.t);
-    const all=[...prior,...signals].sort((a,b)=>Date.parse(a.asof)-Date.parse(b.asof));
+    const raw=[...prior,...signals].sort((a,b)=>Date.parse(a.asof)-Date.parse(b.asof));
+    const base=raw.at(-1), reaction=macro.find(x=>x.key==='impulse_monitor')?.payload||{};
+    const current=reaction.current?.analysis_id===base?.id?reaction.current:null;
+    const byId=new Map(raw.map(x=>[x.id,x]));
+    const all=[...raw];
+    const transitions=[...(reaction.history||[])];
+    // Keep an active suspension visible even if its transition is older
+    // than the chart history retention. Never override a newer Sol analysis.
+    if(current&&base&&current.transition_at&&
+       ['effective_direction','risk','strength'].some(k=>current[k]!==base[k==='effective_direction'?'direction':k])&&
+       !transitions.some(x=>x.analysis_id===base.id&&x.asof===current.transition_at)){
+      transitions.push({analysis_id:base.id,asof:current.transition_at,direction:current.effective_direction,risk:current.risk,strength:current.strength,status:current.status,event_key:current.event_key,current_pct:current.current_pct});
+    }
+    const reasonLabels={POSSIBLY_ABSORBED:'Możliwe częściowe zdyskontowanie impulsu',OPPOSITE_REACTION:'Reakcja kontraktu przeciwna do przesłanki',RETRACED_REACTION:'Znaczna część pierwszej reakcji została cofnięta',ALIGNED_REACTION:'Zaobserwowano reakcję zgodną z przesłanką',CONTINUING_REACTION:'Dalsza zgodna reakcja kontraktu'};
+    for(const x of transitions){
+      const b=byId.get(x.analysis_id),t=Date.parse(x.asof);
+      if(!b||!Number.isFinite(t)||t<Date.parse(b.asof))continue;
+      const next=raw.find(y=>Date.parse(y.asof)>Date.parse(b.asof));
+      if(next&&t>=Date.parse(next.asof))continue;
+      const note=reasonLabels[x.status]||'Ocena dostępności i reakcji kontraktu';
+      all.push({...b,id:'reaction:'+b.id+':'+x.asof,asof:x.asof,direction:x.direction,risk:x.risk,strength:x.strength,
+        isReaction:true,analysisAsOf:b.asof,headline:x.direction==='NO_DATA'&&b.direction!=='NO_DATA'?'Sygnał wstrzymany — kontrola reakcji YM':note,
+        reason:note+'. Obserwacja ceny nie dowodzi przyczyny ruchu. Ostatnia ocena informacyjna: '+b.reason});
+    }
+    all.sort((a,b)=>Date.parse(a.asof)-Date.parse(b.asof)||Number(!!a.isReaction)-Number(!!b.isReaction));
     const s=lastRun[0]?.summary || {};
     const watch=macro.find(x=>x.key==='macro_release_watch')?.payload||{};
     const cal=macro.find(x=>x.key==='macro_watch_calendar')?.payload||{};
@@ -45,6 +69,7 @@ module.exports=async function handler(req,res) {
     return res.status(200).json({quotes:series,signals:all,latestQuote:quotes[0] || null,
       run:lastRun[0]?{at:lastRun[0].captured_at,status:lastRun[0].status,analysis:s.analysis||null,
         unreviewed:s.unreviewed||0,pending:s.verification_pending||0,unverified:s.unverified||0,pendingGroups:s.pending_groups??null,highPriority:s.high_priority_groups??null,budgetDeferred:!!s.budget_deferred,macroReserve:s.macro_budget_reserve||0,error:s.error||null,materiality:s.materiality_gate?{action:s.materiality_gate.action||null,reason:s.materiality_gate.reason||null,basis:s.materiality_gate.basis||null,heldCount:s.materiality_gate.held_count||0,cached:!!s.materiality_gate.cached}:null}:null,
+      impulse:current?{at:current.at,status:current.status,raw:current.raw_scores||null,adjusted:current.adjusted_scores||null,effectiveDirection:current.effective_direction||null,initialPct:current.initial_pct??null,currentPct:current.current_pct??null,factor:current.factor??null,symbol:current.symbol||null,eventTime:current.event_time||null,suspended:!!current.suspended_until_new_analysis}:null,
       collector:collector[0]?{captured_at:collector[0].captured_at,status:collector[0].status,mode:collector[0].mode}:null,
       macro:{calendarAt:cal.at||null,calendarHealth:cal.health||{},upcoming,watch:{target:watch.target||null,status:watch.status||null,events:watch.events||0,completed_at:watch.completed_at||null}},serverTime:new Date().toISOString()});
   } catch {
