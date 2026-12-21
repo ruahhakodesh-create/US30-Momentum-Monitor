@@ -177,7 +177,8 @@ function render(){
   if(run?.informationCoverage){const c=run.informationCoverage;status+=' · Działające kanały: '+c.covered_count+'/30 ('+(100*c.covered_weight).toFixed(1)+'% wagi)';if(c.source_gap_tickers?.length)status+=' · Luki: '+c.source_gap_tickers.join(', ');if(c.material_pending_tickers?.length)status+=' · Ważne fakty do weryfikacji: '+c.material_pending_tickers.join(', ');}
   if(run?.analysis==='MATERIALITY_HOLD')status+=' · Bez nowej analizy Sol: '+(run.materiality?.reason||'brak materialnej zmiany')+' (poprzedni sygnał bez zmian)';
   if(run?.analysis==='MATERIALITY_SOL_RETRY_LIMIT')status+=' · Wstrzymano ponowienia tej samej analizy po 2 błędach';
-  if(run?.status==='PAUSED')status+=' · Analiza wstrzymana';
+  if(run?.analysis==='OUTSIDE_ANALYSIS_WINDOW')status+=' · Nocna przerwa AI (21:00–09:00, czas polski); zbieranie danych działa';
+  else if(run?.status==='PAUSED')status+=' · Analiza wstrzymana';
   if(run?.status==='PARTIAL')status+=' · Niepełna weryfikacja źródeł';
   if(run?.status==='ERROR')status+=' · Błąd analizy — ostatni sygnał niezweryfikowany';
   if(collector?.status==='FAILED'&&(!run||Date.parse(collector.captured_at)>=Date.parse(run.at)))status+=' · Błąd kolektora';

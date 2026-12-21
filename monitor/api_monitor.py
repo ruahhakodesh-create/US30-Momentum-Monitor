@@ -6,7 +6,7 @@ from pathlib import Path
 import requests
 from .common import DB, now, stamp, clean, NY
 from .market import read_feed, news_url, collect_events, HEALTHY_SOURCE_STATES, lead_contracts, summarize_bars
-from . import sources, bls, macro_watch, materiality, exa_research, impulse, information_coverage
+from . import sources, bls, macro_watch, materiality, exa_research, impulse, information_coverage, analysis_window
 
 LUNA="gpt-6-luna"
 SOL="gpt-6.2-sol"
@@ -78,6 +78,8 @@ def stage_remaining(db,stage,model=LUNA):
     return float(db.call("POST","rpc/monitor_api_stage_remaining",json={"p_stage":stage,"p_model":model}))
 
 def api_request(db,model,stage,instructions,data,max_output,search_calls=0):
+    # Also guard every paid subcall, including formatting, when a cycle crosses 21:00.
+    analysis_window.require_open(now())
     # Reserve conservatively before every paid call. Ambiguous failures retain reservation.
     ip,op=MODEL_RATES[model]
     body={"model":model,"store":False,"instructions":instructions,
@@ -107,11 +109,16 @@ def api_request(db,model,stage,instructions,data,max_output,search_calls=0):
     protected=protected_budget(model,MACRO_RESERVE,MACRO_PRIORITY)
     if protected and float(db.rpc("monitor_api_remaining")) < protected+reserve:
         raise RuntimeError("API budget reserved for scheduled macro release")
+    analysis_window.require_open(now())
     call_id=db.call("POST","rpc/monitor_reserve_api",json={"p_stage":stage,"p_model":model,"p_reserve":reserve})
     if not isinstance(call_id,str) or not call_id:
         raise RuntimeError("API budget exhausted (global or stage allowance: "+stage+")")
     def record(status,usage=None,cost=None):
         db.call("PATCH","api_calls",params={"id":"eq."+call_id},json={"status":status,"usage":usage,"cost_usd":cost})
+    # The reservation RPC itself could finish after the cutoff.
+    if not analysis_window.is_open(now()):
+        record("SKIPPED_WINDOW_CLOSED",cost=0)
+        raise analysis_window.WindowClosed(analysis_window.PAUSE_REASON)
     try:
         r=requests.post("https://api.openai.com/v1/responses",
             headers={"Authorization":"Bearer "+os.environ["OPENAI_API_KEY"]},
@@ -842,7 +849,7 @@ def capture_pre_release_consensus(db,fund):
         if any(matching_vendor(v) for v in calendar.get("vendor_events",[])):continue
         pending.append({"id":k,"event":row["event"],"scheduled_at":when.isoformat(),"official_schedule":row["source"]})
     pending=pending[:3]
-    if not pending or float(db.rpc("monitor_api_remaining"))<.60:return
+    if not pending or not analysis_window.is_open(now()) or float(db.rpc("monitor_api_remaining"))<.60:return
     # Record attempts before search, so failures cannot lead to repeated paid searches.
     for p in pending:attempts[p["id"]]=at.isoformat()
     sources.put(db,key,{"entries":entries,"attempts":attempts})
@@ -872,7 +879,7 @@ def capture_pre_release_consensus(db,fund):
     except (RuntimeError,ValueError,TypeError) as exc:
         # A stage-budget denial is not an attempted search. Do not lose the
         # opportunity to collect an actual pre-release consensus later.
-        if budget_error(exc):
+        if budget_error(exc) or isinstance(exc,analysis_window.WindowClosed):
             for item in pending:attempts.pop(item["id"],None)
             sources.put(db,key,{"entries":entries,"attempts":attempts})
 
@@ -1012,6 +1019,13 @@ def run_monitor(db,mode,collect=True):
             report["analysis"]="DISABLED_UNTIL_MANUAL_ALL"
             db.upsert("api_monitor_runs",[{"id":rid,"captured_at":stamp(),"status":"PAUSED","summary":clean(report)}])
             return "PAUSED",report
+        # Continue collecting original sources and prices overnight, but do not
+        # classify, verify, search or generate an analytical decision. All
+        # untouched headline/review rows remain available for the morning.
+        if not analysis_window.is_open(now()):
+            report["analysis"]=analysis_window.PAUSE_REASON
+            db.upsert("api_monitor_runs",[{"id":rid,"captured_at":stamp(),"status":"PAUSED","summary":clean(report)}])
+            return "PAUSED",report
         MACRO_RESERVE=macro_watch.reserved_budget(sources.state(db,macro_watch.CAL_KEY),now())
         report["macro_budget_reserve"]=MACRO_RESERVE
         # A macro-only run is allowed to use the reserved capacity.
@@ -1118,6 +1132,7 @@ def run_monitor(db,mode,collect=True):
             try:
                 verified=verify_batch(db,batch,recent,fund)
             except (ValueError,RuntimeError) as e:
+                if isinstance(e,analysis_window.WindowClosed):raise
                 # Preserve candidate status for retry. A failed parse is not a negative news assessment.
                 verification_errors.append(str(e)[:160])
                 if budget_error(e):
@@ -1222,7 +1237,7 @@ def run_monitor(db,mode,collect=True):
                     try:
                         record=analyze(db,fund,roster,active,eligible,prev,health,delta if material_delta else {},fp,coverage,gate_context)
                     except Exception as exc:
-                        if not budget_error(exc):
+                        if not budget_error(exc) and not isinstance(exc,analysis_window.WindowClosed):
                             gstate["sol_attempts"]=int(gstate.get("sol_attempts",0))+1
                             set_control(db,"materiality_gate",gstate)
                         raise
@@ -1239,6 +1254,9 @@ def run_monitor(db,mode,collect=True):
                 report["error"]=report["budget_stage_errors"][0]
             report["remaining_budget"]=float(db.rpc("monitor_api_remaining"))
         if status=="OK" and (report["unverified"] or any(v not in HEALTHY_SOURCE_STATES for v in health.values())):status="PARTIAL"
+    except analysis_window.WindowClosed:
+        status="PAUSED"
+        report["analysis"]=analysis_window.PAUSE_REASON
     except Exception as e:
         status="BUDGET_LIMIT" if budget_error(e) else "ERROR"
         report["error"]=str(e)[:180] if isinstance(e,RuntimeError) else type(e).__name__
@@ -1254,11 +1272,12 @@ def run_monitor(db,mode,collect=True):
         report["budget_policy"]={"status":"UNAVAILABLE","error":type(exc).__name__}
     # No extra model requests. Run even when the analytical budget is blocked.
     # A price-only suspension does not mutate the last information analysis.
-    try:
-        reaction=impulse.refresh(db,latest(db,"api_signals"))
-        report["impulse_monitor"]={k:reaction.get(k) for k in ("analysis_id","at","status","effective_direction","strength","risk","factor","raw_scores","adjusted_scores","event_key","event_share","current_pct","initial_pct","suspended_until_new_analysis")}
-    except Exception as exc:
-        report["impulse_monitor"]={"status":"REACTION_CHECK_ERROR","error":type(exc).__name__}
+    if analysis_window.is_open(now()):
+        try:
+            reaction=impulse.refresh(db,latest(db,"api_signals"))
+            report["impulse_monitor"]={k:reaction.get(k) for k in ("analysis_id","at","status","effective_direction","strength","risk","factor","raw_scores","adjusted_scores","event_key","event_share","current_pct","initial_pct","suspended_until_new_analysis")}
+        except Exception as exc:
+            report["impulse_monitor"]={"status":"REACTION_CHECK_ERROR","error":type(exc).__name__}
     if collect:
         try:report["exa_research"]=exa_research.get_exa_status(db)
         except Exception as exc:report["exa_research"]={"status":"OPTIONAL_ERROR","error":type(exc).__name__}

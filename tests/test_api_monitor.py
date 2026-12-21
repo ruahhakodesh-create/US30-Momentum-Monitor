@@ -65,7 +65,7 @@ class SearchFormattingTests(unittest.TestCase):
         second=Mock(ok=True)
         second.json.return_value={"status":"completed","usage":{"input_tokens":100,"output_tokens":30},
             "output":[{"type":"message","content":[{"type":"output_text","text":'{"ok":true}'}]}]}
-        with patch.dict("os.environ",{"OPENAI_API_KEY":"synthetic"}),patch("monitor.api_monitor.requests.post",side_effect=[first,second]) as post:
+        with patch("monitor.analysis_window.is_open",return_value=True),patch.dict("os.environ",{"OPENAI_API_KEY":"synthetic"}),patch("monitor.api_monitor.requests.post",side_effect=[first,second]) as post:
             result,sources=api_request(db,LUNA,"test_search","Return JSON with ok.",{},1000,1)
         self.assertEqual(result,{"ok":True})
         self.assertEqual(sources,{"https://www.sec.gov/example"})

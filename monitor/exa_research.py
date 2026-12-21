@@ -4,7 +4,7 @@ from datetime import timedelta,timezone
 from urllib.parse import urlsplit
 import requests
 from .common import now,stamp
-from . import sources
+from . import sources, analysis_window
 
 EXA_KEY="exa_research_usage"
 MAX_DAILY=50
@@ -29,6 +29,7 @@ def exa_search(db,row,at=None):
     serializes writes; reserve attempt before network I/O. No extra endpoints,
     summaries, live-crawl or paid upgrades. Never log the credential or text."""
     at=(at or now()).astimezone(timezone.utc)
+    if not analysis_window.is_open(at):return []
     key=os.getenv("EXA_API_KEY","").strip()
     if not key:return []
     u=exa_usage(db);calls=[r for r in u.get("calls",[]) if str(r.get("at",""))[:7]==at.strftime("%Y-%m")]

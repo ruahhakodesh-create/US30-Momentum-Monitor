@@ -1,5 +1,6 @@
 import argparse, os, sys
 from .common import DB,stamp,now
+from . import analysis_window
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--mode",choices=["daily","market","all","check"],required=True)
@@ -24,11 +25,11 @@ def main():
             try:
                 watched=macro_watch.watch(db)
                 summary["macro_watch"]={k:watched.get(k) for k in ("status","target","events","completed_at","sources")}
-                if watched.get("events"):
+                if watched.get("events") and analysis_window.is_open(now()):
                     from .api_monitor import run_monitor
                     fstat,freport=run_monitor(db,"fast",collect=False)
                     summary["fast_macro_analysis"]={"status":fstat,"analysis":freport.get("analysis"),"error":freport.get("error")}
-                    if fstat!="OK":status="PARTIAL"
+                    if fstat!="OK" and freport.get("analysis")!=analysis_window.PAUSE_REASON:status="PARTIAL"
             except Exception as e:
                 summary["macro_watch"]={"status":"ERROR","error":type(e).__name__}
                 status="PARTIAL"
@@ -45,7 +46,7 @@ def main():
             astat,asummary=run_monitor(db,a.mode)
             summary["api_monitor"]={"status":astat,"analysis":asummary.get("analysis"),"error":asummary.get("error")}
             if astat=="ERROR":status="FAILED"
-            elif astat!="OK":status="PARTIAL"
+            elif astat!="OK" and asummary.get("analysis")!=analysis_window.PAUSE_REASON:status="PARTIAL"
         summary["db_bytes_after"]=db.rpc("monitor_storage_bytes")
     except Exception as e:
         status="FAILED";summary["error"]=type(e).__name__

@@ -6,6 +6,8 @@ from monitor import materiality
 
 class MaterialityTests(unittest.TestCase):
     def setUp(self):
+        clock=patch.object(m.analysis_window,'is_open',return_value=True)
+        clock.start();self.addCleanup(clock.stop)
         self.db=Mock()
         self.db.call.return_value=.20
         self.state={}
