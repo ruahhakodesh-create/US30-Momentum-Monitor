@@ -93,7 +93,7 @@ class MaterialityTests(unittest.TestCase):
             st.enter_context(patch.object(m,"get_fundamentals",return_value=fund))
             st.enter_context(patch.object(m,"control",side_effect=lambda db,k:self.state.get(k)))
             st.enter_context(patch.object(m,"set_control",side_effect=lambda db,k,v:self.state.update({k:v})))
-            st.enter_context(patch.object(m.sources,"state",return_value={"health":{"BLS":"STALE_MIRROR"},"entries":[]}))
+            st.enter_context(patch.object(m.sources,"state",side_effect=lambda db,k:{"health":{"BLS":"STALE_MIRROR"},"entries":[]} if k==m.macro_watch.CAL_KEY else {}))
             st.enter_context(patch.object(m,"latest",side_effect=lambda db,table,*a: self.prev if table=="api_signals" else {"summary":{"feed_health":{"x":"OK"}}} if table=="api_monitor_runs" else None))
             st.enter_context(patch.object(m,"collect_candidates",return_value=([],[row])))
             st.enter_context(patch.object(m,"resolve_verified_groups",side_effect=lambda db,rs:rs))
