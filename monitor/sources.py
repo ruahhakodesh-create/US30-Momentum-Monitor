@@ -130,10 +130,10 @@ def metrics(rows,meta,at):
     lags=[]
     for r in rows:
         p=r["payload"]
-        if p.get("publication_precision")=="DATE":continue
+        if p.get("publication_precision") in ("DATE","API_OBSERVED_AT"):continue
         try:lags.append(max(0,(at-datetime.fromisoformat(r["published_at"].replace("Z","+00:00"))).total_seconds()/60))
         except (TypeError,ValueError):pass
-    return {**meta,"recent_rows":len(rows),"timestamp_rows":len(lags),"date_only_rows":sum(r["payload"].get("publication_precision")=="DATE" for r in rows),
+    return {**meta,"recent_rows":len(rows),"timestamp_rows":len(lags),"date_only_rows":sum(r["payload"].get("publication_precision") in ("DATE","API_OBSERVED_AT") for r in rows),
             "oldest_sample_age_min":round(max(lags),1) if lags else None,"newest_sample_age_min":round(min(lags),1) if lags else None,
             "measured_at":at.isoformat()}
 
@@ -509,7 +509,7 @@ def first_seen_stats(rows):
         p=r.get("payload") or {};k=p.get("feed") or "unknown"
         g=groups.setdefault(k,{"lags":[],"dated_only":0,"captured":0})
         g["captured"]+=1
-        if p.get("publication_precision")=="DATE":
+        if p.get("publication_precision") in ("DATE","API_OBSERVED_AT"):
             g["dated_only"]+=1;continue
         try:
             seen=datetime.fromisoformat(r["first_seen"].replace("Z","+00:00"))
