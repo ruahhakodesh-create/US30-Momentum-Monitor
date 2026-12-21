@@ -1,28 +1,15 @@
-name: US30 fast official macro releases
+name: US30 fast official macro releases (manual diagnostic)
 on:
-  schedule:
-    - cron: '23 8 * * 1-5'
-      timezone: America/New_York
-    - cron: '53 9 * * 1-5'
-      timezone: America/New_York
-    - cron: '23 10 * * 1-5'
-      timezone: America/New_York
-    - cron: '53 11 * * 1-5'
-      timezone: America/New_York
-    - cron: '53 13 * * 1-5'
-      timezone: America/New_York
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: us30-collector
+  cancel-in-progress: false
 jobs:
   capture:
     runs-on: ubuntu-latest
-    timeout-minutes: 18
-    outputs:
-      captured: ${{ steps.watch.outputs.captured }}
-    concurrency:
-      group: us30-macro-capture
-      cancel-in-progress: false
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -30,28 +17,7 @@ jobs:
           python-version: '3.12'
           cache: pip
       - run: python -m pip install -r requirements.txt
-      - name: Watch official publication window
-        id: watch
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
-        run: python -m monitor.macro_watch
-  analyze:
-    needs: capture
-    if: needs.capture.outputs.captured == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    concurrency:
-      group: us30-collector
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: pip
-      - run: python -m pip install -r requirements.txt
-      - name: Prioritize official release using existing budget
+      - name: Capture and analyze official release, if due
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
@@ -59,8 +25,13 @@ jobs:
         run: |
           python - <<'PY'
           from monitor.common import DB
+          from monitor.macro_watch import watch
           from monitor.api_monitor import run_monitor
-          status,report=run_monitor(DB(),'fast',collect=False)
-          print('FAST_ANALYSIS',status,report.get('analysis'),flush=True)
-          if status=='ERROR':raise SystemExit(1)
+          db=DB()
+          r=watch(db)
+          print("MACRO_WATCH",r,flush=True)
+          if r.get("events"):
+              status,report=run_monitor(db,"fast",collect=False)
+              print("FAST_ANALYSIS",status,report.get("analysis"),flush=True)
+              if status=="ERROR":raise SystemExit(1)
           PY
