@@ -1,7 +1,7 @@
 name: US30 API code tests
 on:
   push:
-    branches: [main, chart-session-axis]
+    branches: [main, materiality-gate]
     paths:
       - 'monitor/**'
       - 'tests/**'
