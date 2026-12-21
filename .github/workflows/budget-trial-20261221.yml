@@ -1,0 +1,47 @@
+name: US30 authorized one-off budget trial
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/budget-trial-20261221.yml'
+permissions:
+  contents: read
+concurrency:
+  group: us30-collector
+  cancel-in-progress: false
+jobs:
+  trial:
+    if: github.event.head_commit.message == 'Run authorized one-off US30 budget trial'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Analyze current persisted verified evidence
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          EXA_API_KEY: ${{ secrets.EXA_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          python - <<'PY'
+          from monitor.common import DB, now
+          from monitor.api_monitor import latest, run_monitor
+          from datetime import date, datetime, timezone
+          at=now()
+          if at.date()!=date(2026,12,21):
+              print("TRIAL_EXPIRED",flush=True)
+              raise SystemExit(0)
+          db=DB()
+          prior=latest(db,"api_signals")
+          if prior and datetime.fromisoformat(prior["asof"])>=datetime(2026,12,21,15,50,tzinfo=timezone.utc):
+              print("ALREADY_ANALYZED_BY_COLLECTOR",prior["id"],prior["direction"],flush=True)
+              raise SystemExit(0)
+          status,report=run_monitor(db,"market",collect=False)
+          print("TRIAL_RESULT",status,report.get("analysis"),report.get("signal"),report.get("error"),flush=True)
+          if status=="ERROR":raise SystemExit(1)
+          PY
