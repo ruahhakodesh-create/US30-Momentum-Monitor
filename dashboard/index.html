@@ -15,9 +15,9 @@
 <main>
 <header><div><h1>US30</h1><div class="muted">Kontrakt YM — proxy indeksu, notowania mogą być opóźnione.</div></div><div id="quote">—</div></header>
 <div id="chart" class="chart"><svg id="svg" aria-label="Wykres notowań US30 i kierunku informacyjnego" role="img"></svg><div id="tip"></div></div>
-<div id="legend"><span><i class="line"></i>Notowanie YM</span><span><i class="line red"></i>Kierunek AI — skala schematyczna, nie cena docelowa</span><span id="gapLegend" hidden>⋮ Przerwy w notowaniach skrócone</span></div>
+<div id="legend"><span><i class="line"></i>Notowanie YM</span><span><i class="line red"></i>Kierunek po kontroli impulsu — schemat, nie cena docelowa</span><span id="gapLegend" hidden>⋮ Przerwy w notowaniach skrócone</span></div>
 <section id="info" aria-live="polite">
-<p id="state">OCZEKIWANIE NA DANE</p><p id="headline"></p><p id="reason"></p><div id="sources"></div><div id="status" class="muted"></div><div id="macroStatus" class="muted" style="margin-top:5px"></div>
+<p id="state">OCZEKIWANIE NA DANE</p><p id="headline"></p><p id="reason"></p><div id="sources"></div><div id="status" class="muted"></div><div id="impulseStatus" class="muted" style="margin-top:5px"></div><div id="macroStatus" class="muted" style="margin-top:5px"></div>
 </section>
 </main>
 
@@ -180,9 +180,20 @@ function render(){
   if(run?.status==='ERROR')status+=' · Błąd analizy — ostatni sygnał niezweryfikowany';
   if(collector?.status==='FAILED'&&(!run||Date.parse(collector.captured_at)>=Date.parse(run.at)))status+=' · Błąd kolektora';
   if(run&&now-Date.parse(run.at)>45*60000)status+=' · Brak świeżego sprawdzenia';
-  if(latest)status+=' · Ostatnia analiza: '+time(latest.asof);
+  if(latest)status+=' · Ostatnia analiza: '+time(latest.analysisAsOf||latest.asof);
   if(recent)status+=' · Notowanie: '+time(recent.t)+' '+recent.symbol;
   $('status').textContent=status;
+  const imp=data.impulse;
+  const labels={AWAITING_WEIGHTED_ANALYSIS:'oczekiwanie na pierwszą analizę z ocenami siły',NO_DIRECTION:'brak kierunku do sprawdzenia',NO_DIRECTIONAL_EVENT:'brak kierunkowego zdarzenia',NO_DOMINANT_INDEX_EVENT:'brak dominującego impulsu indeksowego',PUBLICATION_TIME_UNKNOWN:'brak potwierdzonej godziny publikacji',OVERLAPPING_EVENTS:'nakładające się informacje',OVERLAPPING_UNKNOWN_TIME:'inna informacja bez dokładnego czasu',UNAVAILABLE_EVENT_TIME:'brak porównywalnego okna obserwacji',UNAVAILABLE_CONTRACT:'nieporównywalny kontrakt',STALE_OR_MISSING_PRICE:'brak świeżej ceny',MISSING_PRE_EVENT_BAR:'brak ceny sprzed publikacji',WAITING_POST_EVENT_BARS:'oczekiwanie na reakcję po publikacji',MISSING_POST_EVENT_BAR:'brak ceny po publikacji',NONCONTIGUOUS_BARS:'przerwa w notowaniach',PRICE_READ_ERROR:'błąd odczytu ceny',POSSIBLY_ABSORBED:'możliwe częściowe zdyskontowanie (heurystyka)',CONTINUING_REACTION:'dalsza zgodna reakcja',ALIGNED_REACTION:'zaobserwowano reakcję zgodną',RETRACED_REACTION:'cofnięcie pierwszej reakcji',OPPOSITE_REACTION:'reakcja przeciwna',NO_CLEAR_REACTION:'brak wyraźnej reakcji'};
+  let im=imp?'Kontrola impulsu: '+(labels[imp.status]||imp.status):'Kontrola impulsu: oczekiwanie na dane';
+  if(imp?.raw?.combined&&imp?.adjusted?.combined){
+    const fmt=v=>Number.isFinite(v)?(v*100).toFixed(1)+' pkt':'—';
+    im+=' · Wynik ważony '+fmt(imp.raw.combined.net)+' → '+fmt(imp.adjusted.combined.net)+' (skala −100…+100, nie stopa zwrotu)';
+  }
+  if(Number.isFinite(imp?.currentPct))im+=' · YM od zdarzenia: '+imp.currentPct.toFixed(2)+'%';
+  if(imp?.suspended)im+=' · Sygnał wstrzymany do nowej analizy informacyjnej';
+  if(imp?.at&&now-Date.parse(imp.at)>45*60000)im+=' · Kontrola nieaktualna';
+  $('impulseStatus').textContent=im;
   const macro=data.macro||{}, next=macro.upcoming?.[0],watch=macro.watch||{};
   let ms=run?.macroReserve?'Rezerwa na makro: '+Number(run.macroReserve).toFixed(2)+' USD. ':'';
   if(next)ms+='Następna publikacja: '+next.event+' · '+new Date(next.scheduled_at).toLocaleString('pl-PL',{timeZone:'Europe/Warsaw',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+' PL. ';
