@@ -790,7 +790,7 @@ def run_monitor(db,mode,collect=True):
                 recent_watch=sources.state(db,macro_watch.CAL_KEY)
                 if recent_watch.get("entries"):
                     unique={(v["event"],v["scheduled_at"]):v for v in fund["release_calendar"].get("official_release_schedule",[])+recent_watch["entries"] if v.get("scheduled_at")}
-                    fund["release_calendar"]["official_release_schedule"]=list(unique.values())
+                    fund["release_calendar"]["official_release_schedule"]=[v for v in unique.values() if now()-timedelta(days=3)<=datetime.fromisoformat(v["scheduled_at"])<=now()+timedelta(days=8)]
                 bls_state=bls.collect(db)
                 fund["bls_api_context"]=bls.context(bls_state)
                 health["bls_api"]=bls_state.get("status","UNAVAILABLE")
@@ -850,7 +850,13 @@ def run_monitor(db,mode,collect=True):
         if urgent_rows:save_reviews(db,urgent_rows);reviews.extend(urgent_rows)
         pending=[r for r in pending if r["event_key"] not in urgent_keys]
         priority_cycle=fast_only or bool(urgent_rows) or any(r["status"] in ("candidate","verified") and macro_watch.direct_evidence(r) for r in reviews)
-        MACRO_PRIORITY=priority_cycle
+        # Old unprocessed releases must not consume the reserve for a new one.
+        def recent_macro(r):
+            docs=macro_watch.direct_evidence(r)
+            if not docs:return False
+            try:return timedelta(0)<=now()-datetime.fromisoformat(docs[0]["observed_at"])<=timedelta(minutes=45)
+            except (ValueError,TypeError,KeyError):return False
+        MACRO_PRIORITY=fast_only or any(r["status"] in ("candidate","verified") and recent_macro(r) for r in reviews)
         classified=0
         if not priority_cycle:
             for start in range(0,min(len(pending),CLASSIFY_PER_RUN),CLASSIFY_BATCH):
