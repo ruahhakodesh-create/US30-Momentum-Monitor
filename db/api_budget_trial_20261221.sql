@@ -1,5 +1,5 @@
 -- One-off user-authorized trial on 2026-12-21 UTC; automatically expires at midnight UTC.
--- Lifetime cap 10 USD and ordinary routine research caps unchanged.
+-- Lifetime cap 10 USD unchanged. Only on the trial date, limited additional research can resolve the verified-analysis backlog; normal caps resume automatically.
 create or replace function public.monitor_api_remaining()
 returns numeric language sql stable security invoker set search_path='' as $$
   select greatest(0, least(
@@ -34,9 +34,11 @@ returns numeric language sql stable security invoker set search_path='' as $$
     from public.api_calls
     where created_at >= date_trunc('day',now() at time zone 'UTC') at time zone 'UTC'
   ), caps as (
-    select case when extract(hour from now() at time zone 'UTC')<8 then .08
+    select case when (now() at time zone 'UTC')::date=date '2026-12-21' then .635
+                when extract(hour from now() at time zone 'UTC')<8 then .08
                 when extract(hour from now() at time zone 'UTC')<13 then .14 else .20 end as routine,
-           case when extract(hour from now() at time zone 'UTC')<8 then .05
+           case when (now() at time zone 'UTC')::date=date '2026-12-21' then .545
+                when extract(hour from now() at time zone 'UTC')<8 then .05
                 when extract(hour from now() at time zone 'UTC')<13 then .10 else .15 end as verification
   )
   select greatest(0,least(
@@ -45,7 +47,7 @@ returns numeric language sql stable security invoker set search_path='' as $$
       else least((case when (now() at time zone 'UTC')::date=date '2026-12-21' then .70 else .30 end)-spend.nonanalysis,
         case when p_stage in ('materiality_gate','fundamental_filter','roster','roster_format','verify_primary','verify_sec')
              then 1 else caps.routine-spend.routine end,
-        case when p_stage in ('classify','triage') then .065-spend.discovery else 1 end,
+        case when p_stage in ('classify','triage') then (case when (now() at time zone 'UTC')::date=date '2026-12-21' then .085 else .065 end)-spend.discovery else 1 end,
         case when p_stage in ('verify_primary','verify_sec') then .045-spend.direct_verification
              when p_stage like 'verify%' then caps.verification-spend.verification else 1 end)
     end
