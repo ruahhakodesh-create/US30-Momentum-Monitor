@@ -14,8 +14,20 @@ class MaterialityTests(unittest.TestCase):
         self.b={"event_key":"b","verified_fact":"New verified material update"}
         self.block={"event_key":"c","status":"unverified","payload":{"title":"Oil supply","priority":"H"}}
         self.hold={"action":"HOLD","basis":"NO_MATERIAL_CHANGE","reason":"No material change","evidence_keys":[],"blocking_keys":["c"]}
+    def provider(self,verdict):
+        def answer(db,model,stage,prompt,payload,*args):
+            ev={x["id"]:x for x in payload["verified_facts"]}
+            # Fixture facts have stable keys a,b,c; map through their
+            # sorted ordering, matching the production alias assignment.
+            keys=sorted(verdict.get("evidence_keys",[]))
+            # For these fixtures, a is E0, b is E1; a sole c is E0.
+            lookup={k:f"E{i}" for i,k in enumerate(sorted(set(keys)|({"a"} if len(ev)>len(keys) else set())))}
+            ids=[lookup[k] for k in keys]
+            return ({**{k:v for k,v in verdict.items() if k not in ("evidence_keys","blocking_keys")},
+                     "evidence_ids":ids,"blocking_ids":["B0"] if verdict.get("blocking_keys") else []},set())
+        return answer
     def gate(self,active,new,reviews,verdict,delta=None):
-        with patch.object(m,"control",side_effect=lambda db,k:self.state.get(k)),patch.object(m,"set_control",side_effect=lambda db,k,v:self.state.update({k:v})),patch.object(m,"api_request",return_value=(verdict,set())) as api:
+        with patch.object(m,"control",side_effect=lambda db,k:self.state.get(k)),patch.object(m,"set_control",side_effect=lambda db,k,v:self.state.update({k:v})),patch.object(m,"api_request",side_effect=self.provider(verdict)) as api:
             result,state,cached=m.materiality_gate(self.db,self.fund,self.prev,active,new,reviews,delta or {},"fp",{})
         return result,state,cached,api.call_count
     def test_hold_cached_and_accumulates_verified_facts(self):
@@ -67,7 +79,7 @@ class MaterialityTests(unittest.TestCase):
             st.enter_context(patch.object(m,"collect_candidates",return_value=([],[row])))
             st.enter_context(patch.object(m,"resolve_verified_groups",side_effect=lambda db,rs:rs))
             mark=st.enter_context(patch.object(m,"mark_processed"))
-            api=st.enter_context(patch.object(m,"api_request",return_value=(verdict,set())))
+            api=st.enter_context(patch.object(m,"api_request",side_effect=self.provider(verdict)))
             sol=st.enter_context(patch.object(m,"analyze"))
             roster=st.enter_context(patch.object(m,"verify_roster"))
             status,report=m.run_monitor(self.db,"market",collect=False)
@@ -101,7 +113,7 @@ class MaterialityTests(unittest.TestCase):
             st.enter_context(patch.object(m,"mark_processed"))
             st.enter_context(patch.object(m.sources,"official_direct_evidence",return_value=[]))
             verify=st.enter_context(patch.object(m,"verify_batch",return_value=[updated]))
-            gate=st.enter_context(patch.object(m,"api_request",return_value=(verdict,set())))
+            gate=st.enter_context(patch.object(m,"api_request",side_effect=self.provider(verdict)))
             sol=st.enter_context(patch.object(m,"analyze",return_value={"id":"signal-2","direction":"UP","evidence":{"processed_keys":["c"]}}))
             st.enter_context(patch.object(m,"verify_roster",return_value={}))
             status,report=m.run_monitor(self.db,"market",collect=False)
@@ -122,4 +134,18 @@ class MaterialityTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,"API budget exhausted"):
                 m.api_request(self.db,m.LUNA,"test","JSON",{},100)
             post.assert_not_called()
+    def test_short_ids_decode_and_discard_only_optional_invalid_blocker(self):
+        raw={"action":"ANALYZE","basis":"NEW_EVIDENCE","reason":"Confirmed","evidence_ids":["E0"],"blocking_ids":["B0","invented","E0"]}
+        verdict=materiality.decode_verdict(raw,{"E0":"real-event"},{"B0":"real-blocker"},{"real-event"})
+        self.assertEqual(verdict["evidence_keys"],["real-event"])
+        self.assertEqual(verdict["blocking_keys"],["real-blocker"])
+        self.assertEqual(verdict["discarded_blocker_ids"],2)
+        with self.assertRaisesRegex(RuntimeError,"unsupported evidence ID"):
+            materiality.decode_verdict({**raw,"evidence_ids":["E9"]},{"E0":"real-event"},{"B0":"real-blocker"},{"real-event"})
+    def test_hold_with_bad_optional_blocker_does_not_abort_pipeline(self):
+        raw={"action":"HOLD","basis":"NO_MATERIAL_CHANGE","reason":"No material change","evidence_ids":[],"blocking_ids":["not-present"]}
+        verdict=materiality.decode_verdict(raw,{}, {},set())
+        self.assertEqual(verdict["action"],"HOLD")
+        self.assertEqual(verdict["blocking_keys"],[])
+        self.assertEqual(verdict["discarded_blocker_ids"],1)
 if __name__=="__main__":unittest.main()
