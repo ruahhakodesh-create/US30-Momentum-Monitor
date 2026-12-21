@@ -85,10 +85,23 @@ def collect_wires(db,roster):
     # Keep comparisons of match counts/age only. Do not retain wire body text.
     health={};active=[]
     seen={};cutoff=(at-timedelta(days=3)).isoformat()
+    due={};previous_health=prior.get("health") or {}
+    for name,c in FEEDS.items():
+        p=previous_health.get(name,{})
+        last=sources.publication(p.get("last_poll_at"))
+        status=p.get("status")
+        # Respect access denials and rate limiting; no evasion or proxy.
+        delay=timedelta(hours=24) if status in ("HTTP_403","HTTP_401","HTTP_429") else timedelta(hours=1) if status in ("EMPTY_FEED","INVALID_FEED","NO_DATED_ITEMS") or not c[2] else timedelta(minutes=14)
+        if last and timedelta(0)<=at-last[2]<delay:
+            health[name]={**p,"cached":True}
+            seen[name]={k:v for k,v in (prior.get("seen") or {}).get(name,{}).items() if v>=cutoff}
+        else:due[name]=c
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        jobs={n:pool.submit(poll_one,n,c,roster,at) for n,c in FEEDS.items()}
+        jobs={n:pool.submit(poll_one,n,c,roster,at) for n,c in due.items()}
         for name,f in jobs.items():
             rows,meta=f.result()
+            meta["last_poll_at"]=at.isoformat()
+            meta["cached"]=False
             health[name]=meta
             previous={k:v for k,v in (prior.get("seen") or {}).get(name,{}).items() if v>=cutoff}
             # Store only hashes/timestamps for shadow feeds, never article contents.
@@ -110,7 +123,7 @@ def collect_wires(db,roster):
     totals={}
     for name,m in health.items():
         p=(prior.get("totals") or {}).get(name,{})
-        totals[name]={"polls":int(p.get("polls",0))+1,"successful_polls":int(p.get("successful_polls",0))+int(m.get("status") in ("OK","NO_RECENT_ITEMS")),
+        totals[name]={"polls":int(p.get("polls",0))+int(not m.get("cached")),"successful_polls":int(p.get("successful_polls",0))+int(not m.get("cached") and m.get("status") in ("OK","NO_RECENT_ITEMS")),
                       "matched_tickers":sorted(set(p.get("matched_tickers",[]))|set(m.get("matched_tickers",[])))}
     sources.put(db,"wire_pilot",{"at":at.isoformat(),"health":health,"totals":totals,"seen":seen})
     return health
