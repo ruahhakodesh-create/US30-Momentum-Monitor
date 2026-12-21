@@ -13,6 +13,7 @@ from . import sources
 
 FEEDS={
  "wire_bw_earnings":("https://feed.businesswire.com/rss/home/?rss=G1QFDERJXkJeEF9YXA==","businesswire.com",False),
+ "wire_bw_filings":("https://feed.businesswire.com/rss/home/?rss=G1QFDERJXkJeGVtWWA==","businesswire.com",False),
  "wire_gn_earnings":("https://www.globenewswire.com/RssFeed/subjectcode/13-Earnings%20Releases%20And%20Operating%20Results/feedTitle/GlobeNewswire%20-%20Earnings%20Releases%20And%20Operating%20Results","globenewswire.com",True),
  "wire_gn_press":("https://www.globenewswire.com/RssFeed/subjectcode/72-Press%20Releases/feedTitle/GlobeNewswire%20-%20Press%20Releases","globenewswire.com",True),
 }
@@ -82,11 +83,26 @@ def collect_wires(db,roster):
     at=now();prior=sources.state(db,"wire_pilot")
     # Keep comparisons of match counts/age only. Do not retain wire body text.
     health={};active=[]
+    seen={};cutoff=(at-timedelta(days=3)).isoformat()
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
         jobs={n:pool.submit(poll_one,n,c,roster,at) for n,c in FEEDS.items()}
         for name,f in jobs.items():
             rows,meta=f.result()
             health[name]=meta
+            previous={k:v for k,v in (prior.get("seen") or {}).get(name,{}).items() if v>=cutoff}
+            # Store only hashes/timestamps for shadow feeds, never article contents.
+            new=[r for r in rows if r["id"] not in previous]
+            try:
+                existing=db.get("market_events",{"id":"in.("+",".join(r["id"] for r in new)+")","select":"id,first_seen","limit":"100"}) if new else []
+                by={r["id"]:r for r in existing}
+                meta["already_in_market_events"]=sum(r["id"] in by for r in new)
+                meta["not_in_existing_urls"]=sum(r["id"] not in by for r in new)
+                meta["comparison_status"]="OK"
+            except Exception:meta["comparison_status"]="UNAVAILABLE"
+            meta["new_sample_urls"]=len(new)
+            meta["comparison_note"]="Exact URL sample only; not proof of unique events or feed speed."
+            for r in new:previous[r["id"]]=at.isoformat()
+            seen[name]=dict(sorted(previous.items(),key=lambda x:x[1],reverse=True)[:300])
             if FEEDS[name][2]:active.extend(rows)
     # Exact URL deduplication and normal review pipeline handle the remainder.
     sources.upsert_events(db,active)
@@ -95,7 +111,7 @@ def collect_wires(db,roster):
         p=(prior.get("totals") or {}).get(name,{})
         totals[name]={"polls":int(p.get("polls",0))+1,"successful_polls":int(p.get("successful_polls",0))+int(m.get("status") in ("OK","NO_RECENT_ITEMS")),
                       "matched_tickers":sorted(set(p.get("matched_tickers",[]))|set(m.get("matched_tickers",[])))}
-    sources.put(db,"wire_pilot",{"at":at.isoformat(),"health":health,"totals":totals})
+    sources.put(db,"wire_pilot",{"at":at.isoformat(),"health":health,"totals":totals,"seen":seen})
     return health
 
 def exa_usage(db):
