@@ -37,7 +37,8 @@ jobs:
         run: python -c "import os; print('EXA_CREDENTIAL_PRESENT', bool(os.getenv('EXA_API_KEY','').strip()))"
 
   production_smoke:
-    # One release-scoped reaction integration check. No paid AI/Exa calls.
+    # One release-scoped reaction integration check after all regression tests.
+    # No paid AI/Exa calls; production collector cadence remains unchanged.
     if: github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'Release impact and reaction v2 with free production check'
     needs: test
     concurrency:
