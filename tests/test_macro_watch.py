@@ -37,6 +37,15 @@ class FastMacroTests(unittest.TestCase):
         text="Weekly Petroleum Status Report\nWeek Ending,12/18/26,12/11/26\nUnits,thousand barrels\nCrude Oil,123,456\nMotor Gasoline,456,789"
         self.assertIsNotNone(m.parse_eia_oil(text,self.target,self.at,self.gas))
         self.assertIsNone(m.parse_eia_oil(text.replace("12/18/26","12/04/26"),self.target,self.at,self.gas))
+    def test_current_oil_public_summary_and_csv(self):
+        text="For the week ending December 18, 2026, U.S. refineries processed 17 million barrels per day. Commercial crude oil inventories (excluding the Strategic Petroleum Reserve) decreased 2.1 million barrels."
+        d=m.parse_eia_oil_summary(text,self.target,self.at,self.gas)
+        self.assertEqual(d["url"],m.EIA_OIL)
+        self.assertIsNone(m.parse_eia_oil_summary(text.replace("December 18","December 11"),self.target,self.at,self.gas))
+        csv="Release_Date,Date,Description,Sourcekey,Frequency,Value,Units,Suppression_Flag\n2026-12-23,2026-12-18,Crude oil,WCESTUS1,Weekly,420000,thousand barrels,\n"
+        d2=m.parse_eia_oil_csv(csv,self.target,self.at,self.gas)
+        self.assertEqual(d2["publication_time"],"2026-12-23")
+        self.assertEqual(event_key(m.as_event("EIA_OIL",d,self.target,self.at,self.gas)),event_key(m.as_event("EIA_OIL",d2,self.target,self.at,self.gas)))
     def test_direct_evidence_refuses_other_host(self):
         d={"url":"https://evil.example/data","title":"EIA","excerpt":"data","reference_period":"2026-12-18","publication_precision":"API_OBSERVED_AT"}
         row=m.as_event("EIA_GAS",d,self.target,self.at,self.gas)
