@@ -1,7 +1,7 @@
 name: US30 API code tests
 on:
   push:
-    branches: [main, gate-reference-recovery]
+    branches: [main, wire-exa-pilot]
     paths:
       - 'monitor/**'
       - 'tests/**'
@@ -30,6 +30,19 @@ jobs:
           node --check /tmp/us30-ui.js
 
       - run: node tests/test_dashboard_axis.cjs
+      - name: Live RSS transport probe and Exa credential presence (no AI requests)
+        env:
+          EXA_API_KEY: ${{ secrets.EXA_API_KEY }}
+        run: |
+          python - <<'PY'
+          import os,json
+          from monitor.wire_exa import FEEDS,ALIASES,poll_one
+          from monitor.common import now
+          for name,config in FEEDS.items():
+              rows,meta=poll_one(name,config,list(ALIASES),now())
+              print('WIRE_PROBE',name,json.dumps(meta,sort_keys=True),flush=True)
+          print('EXA_CREDENTIAL_PRESENT',bool(os.getenv('EXA_API_KEY','').strip()),flush=True)
+          PY
 
   production_smoke:
     # One release-scoped integration check, not a second scheduler.
@@ -57,5 +70,6 @@ jobs:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
           FMP_API_KEY: ${{ secrets.FMP_API_KEY }}
           BLS_API_KEY: ${{ secrets.BLS_API_KEY }}
+          EXA_API_KEY: ${{ secrets.EXA_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: python -m monitor.run --mode market
