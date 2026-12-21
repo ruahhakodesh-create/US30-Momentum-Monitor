@@ -7,7 +7,7 @@
 <title>US30 Momentum Monitor</title>
 <style>
 :root{color-scheme:dark;--bg:#101317;--panel:#151a20;--ink:#e7ebef;--muted:#9aa7b5;--grid:#273039;--green:#32ca81;--red:#ef5c62}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:1280px;margin:auto;padding:clamp(16px,4vw,36px)}header{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}h1{font-size:clamp(22px,3vw,30px);margin:0;letter-spacing:-.03em}#quote{font-variant-numeric:tabular-nums;font-size:clamp(20px,3vw,29px);font-weight:600}.muted{color:var(--muted);font-size:12px}.chart{position:relative;background:var(--panel);border:1px solid var(--grid);border-radius:8px;margin-top:16px;min-height:320px;height:clamp(320px,57vh,620px);overflow:hidden}svg{display:block;width:100%;height:100%;touch-action:pan-y}svg text{font:12px system-ui;fill:var(--muted);font-variant-numeric:tabular-nums}svg .grid{stroke:var(--grid);stroke-width:1}svg .market{stroke:var(--green);stroke-width:2.2;fill:none;stroke-linejoin:round;stroke-linecap:round}svg .signal{stroke:var(--red);stroke-width:2.5;fill:none;stroke-linejoin:round;stroke-linecap:round}svg .marker{fill:var(--red);stroke:var(--panel);stroke-width:2;cursor:pointer}svg .marker:focus{stroke:var(--ink);outline:none}#legend{display:flex;gap:18px;flex-wrap:wrap;margin:11px 0;color:var(--muted);font-size:13px}.line{display:inline-block;width:25px;height:2px;vertical-align:middle;margin-right:8px;background:var(--green)}.line.red{background:var(--red)}#info{margin-top:22px;border-top:1px solid var(--grid);padding-top:18px}#state{font-size:16px;font-weight:650;letter-spacing:.025em;margin:0 0 8px}#headline{font-weight:600;font-size:17px;margin:0 0 6px}#reason{margin:0 0 8px;max-width:90ch}#sources{display:flex;flex-wrap:wrap;gap:12px;font-size:12px}a{color:var(--muted);text-underline-offset:3px}#status{margin-top:12px;min-height:20px}dialog{background:var(--panel);color:var(--ink);border:1px solid var(--grid);border-radius:8px;padding:24px;width:min(90vw,360px)}dialog::backdrop{background:#0009}input,button{font:inherit;padding:10px;border:1px solid var(--grid);border-radius:5px;width:100%;margin-top:8px}input{background:var(--bg);color:var(--ink)}button{background:var(--ink);color:var(--bg);cursor:pointer}#loginError{color:var(--red);font-size:12px}#tip{position:absolute;background:var(--bg);border:1px solid var(--grid);border-radius:5px;padding:5px 8px;font-size:12px;pointer-events:none;white-space:nowrap;display:none}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:1280px;margin:auto;padding:clamp(16px,4vw,36px)}header{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}h1{font-size:clamp(22px,3vw,30px);margin:0;letter-spacing:-.03em}#quote{font-variant-numeric:tabular-nums;font-size:clamp(20px,3vw,29px);font-weight:600}.muted{color:var(--muted);font-size:12px}.chart{position:relative;background:var(--panel);border:1px solid var(--grid);border-radius:8px;margin-top:16px;min-height:320px;height:clamp(320px,57vh,620px);overflow:hidden}svg{display:block;width:100%;height:100%;touch-action:pan-y}svg text{font:12px system-ui;fill:var(--muted);font-variant-numeric:tabular-nums}svg .grid{stroke:var(--grid);stroke-width:1}svg .gap{fill:var(--muted);opacity:.055}svg .gap-edge{stroke:var(--muted);stroke-width:1;stroke-dasharray:3 4;opacity:.5}svg .market{stroke:var(--green);stroke-width:2.2;fill:none;stroke-linejoin:round;stroke-linecap:round}svg .signal{stroke:var(--red);stroke-width:2.5;fill:none;stroke-linejoin:round;stroke-linecap:round}svg .marker{fill:var(--red);stroke:var(--panel);stroke-width:2;cursor:pointer}svg .marker:focus{stroke:var(--ink);outline:none}#legend{display:flex;gap:18px;flex-wrap:wrap;margin:11px 0;color:var(--muted);font-size:13px}.line{display:inline-block;width:25px;height:2px;vertical-align:middle;margin-right:8px;background:var(--green)}.line.red{background:var(--red)}#info{margin-top:22px;border-top:1px solid var(--grid);padding-top:18px}#state{font-size:16px;font-weight:650;letter-spacing:.025em;margin:0 0 8px}#headline{font-weight:600;font-size:17px;margin:0 0 6px}#reason{margin:0 0 8px;max-width:90ch}#sources{display:flex;flex-wrap:wrap;gap:12px;font-size:12px}a{color:var(--muted);text-underline-offset:3px}#status{margin-top:12px;min-height:20px}dialog{background:var(--panel);color:var(--ink);border:1px solid var(--grid);border-radius:8px;padding:24px;width:min(90vw,360px)}dialog::backdrop{background:#0009}input,button{font:inherit;padding:10px;border:1px solid var(--grid);border-radius:5px;width:100%;margin-top:8px}input{background:var(--bg);color:var(--ink)}button{background:var(--ink);color:var(--bg);cursor:pointer}#loginError{color:var(--red);font-size:12px}#tip{position:absolute;background:var(--bg);border:1px solid var(--grid);border-radius:5px;padding:5px 8px;font-size:12px;pointer-events:none;white-space:nowrap;display:none}
 @media(max-width:600px){main{padding:14px}.chart{height:50vh;min-height:300px}#legend{gap:10px}svg text{font-size:10px}}
 </style>
 </head>
@@ -15,7 +15,7 @@
 <main>
 <header><div><h1>US30</h1><div class="muted">Kontrakt YM — proxy indeksu, notowania mogą być opóźnione.</div></div><div id="quote">—</div></header>
 <div id="chart" class="chart"><svg id="svg" aria-label="Wykres notowań US30 i kierunku informacyjnego" role="img"></svg><div id="tip"></div></div>
-<div id="legend"><span><i class="line"></i>Notowanie YM</span><span><i class="line red"></i>Kierunek AI — skala schematyczna, nie cena docelowa</span></div>
+<div id="legend"><span><i class="line"></i>Notowanie YM</span><span><i class="line red"></i>Kierunek AI — skala schematyczna, nie cena docelowa</span><span id="gapLegend" hidden>⋮ Przerwy w notowaniach skrócone</span></div>
 <section id="info" aria-live="polite">
 <p id="state">OCZEKIWANIE NA DANE</p><p id="headline"></p><p id="reason"></p><div id="sources"></div><div id="status" class="muted"></div><div id="macroStatus" class="muted" style="margin-top:5px"></div>
 </section>
@@ -37,6 +37,32 @@ function showInfo(s){
   const sources=$('sources');sources.replaceChildren();
   for(const u of (s?.sources||[]).slice(0,5)){try{const url=new URL(u);if(url.protocol!=='https:')continue;const a=document.createElement('a');a.href=url.href;a.target='_blank';a.rel='noopener noreferrer';a.textContent=url.hostname;sources.append(a)}catch{}}
 }
+// Monotonic piecewise timeline: real timestamps are preserved. Long gaps
+// occupy a small visual interval, not a fictional sequence of prices.
+function makeTimeScale(start,end,quotes){
+  const anchors=[...new Set([start,...quotes.map(p=>p.t).filter(v=>Number.isFinite(v)&&v>start&&v<end),end])].sort((a,b)=>a-b);
+  const segments=[],gaps=[];
+  let cursor=0;
+  for(let i=1;i<anchors.length;i++){
+    const a=anchors[i-1],b=anchors[i],duration=b-a;
+    if(duration<=0)continue;
+    const compressed=quotes.length>0&&duration>45*60000,span=compressed?15*60000:duration;
+    const seg={a,b,u:cursor,v:cursor+span,compressed};
+    segments.push(seg);if(compressed)gaps.push(seg);cursor+=span;
+  }
+  const total=Math.max(cursor,1);
+  function forward(x){
+    if(x<=start)return 0;if(x>=end)return total;
+    const s=segments.find(v=>x<=v.b);
+    return s?s.u+(x-s.a)/(s.b-s.a)*(s.v-s.u):total;
+  }
+  function inverse(x){
+    if(x<=0)return start;if(x>=total)return end;
+    const s=segments.find(v=>x<=v.v);
+    return s?s.a+(x-s.u)/(s.v-s.u)*(s.b-s.a):end;
+  }
+  return {forward,inverse,total,gaps};
+}
 function render(){
   if(!data)return;
   svg.replaceChildren();
@@ -46,9 +72,18 @@ function render(){
   const q=data.quotes||[],signals=data.signals||[], now=Date.parse(data.serverTime)||Date.now();
   const recent=q.at(-1),latest=signals.at(-1);
   $('quote').textContent=recent?pl.format(recent.v):'—';
-  const start=Math.min(q[0]?.t??now, Math.max(now-3*86400000,Date.parse(signals[0]?.asof)||now),now-3600000);
-  const end=Math.max(start+3600000,now,recent?.t||0);
-  const X=x=>l+(x-start)/(end-start)*iw;
+  const start=q.length?q[0].t:now-3600000;
+  const end=Math.max(start+60000,now,recent?.t||0);
+  const axis=makeTimeScale(start,end,q);
+  const X=x=>l+axis.forward(x)/axis.total*iw;
+  $('gapLegend').hidden=!axis.gaps.length;
+  for(const g of axis.gaps){
+    const x=X(g.a),width=X(g.b)-x;
+    const node=el('rect',{x,y:t,width:Math.max(width,1),height:ih,class:'gap'});
+    const title=document.createElementNS(NS,'title');
+    title.textContent='Przerwa bez notowań: '+time(g.a)+' – '+time(g.b);node.append(title);
+    el('line',{x1:x+width/2,y1:t,x2:x+width/2,y2:H-b,class:'gap-edge'});
+  }
   const line=(x1,y1,x2,y2,cls)=>el('line',{x1,y1,x2,y2,class:cls});
   for(let i=0;i<5;i++){
     const y=t+i*ih/4;
@@ -57,7 +92,7 @@ function render(){
   for(let i=0;i<5;i++){
     const x=l+i*iw/4;
     line(x,t,x,H-b,'grid');
-    el('text',{x,y:H-b+21,'text-anchor':i===0?'start':i===4?'end':'middle'},time(start+i*(end-start)/4));
+    el('text',{x,y:H-b+21,'text-anchor':i===0?'start':i===4?'end':'middle'},time(axis.inverse(i*axis.total/4)));
   }
   if(q.length){
     const vals=q.map(x=>x.v), min=Math.min(...vals),max=Math.max(...vals),pad=Math.max(10,(max-min)*.12),lo=min-pad,hi=max+pad;
@@ -73,10 +108,15 @@ function render(){
     if(recent)el('circle',{cx:X(recent.t),cy:Y(recent.v),r:3,fill:'var(--green)'});
     const overlay=el('rect',{x:l,y:t,width:iw,height:ih,fill:'transparent'});
     overlay.addEventListener('pointermove',e=>{
-      const rect=svg.getBoundingClientRect(),at=start+((e.clientX-rect.left-l)/iw)*(end-start);
-      let nearest=q.reduce((a,b)=>Math.abs(a.t-at)<Math.abs(b.t-at)?a:b);
-      if(Math.abs(nearest.t-at)>Math.max((end-start)/20,30*60000)){tip.style.display='none';return}
-      tip.textContent=time(nearest.t)+' · '+pl.format(nearest.v)+' '+nearest.symbol;
+      const rect=svg.getBoundingClientRect(),pos=Math.max(0,Math.min(axis.total,((e.clientX-rect.left-l)/iw)*axis.total)),at=axis.inverse(pos);
+      const gap=axis.gaps.find(g=>pos>g.u&&pos<g.v);
+      if(gap){
+        tip.textContent='Przerwa: '+time(gap.a)+' – '+time(gap.b);
+      }else{
+        const nearest=q.reduce((a,b)=>Math.abs(a.t-at)<Math.abs(b.t-at)?a:b);
+        if(Math.abs(nearest.t-at)>30*60000){tip.style.display='none';return}
+        tip.textContent=time(nearest.t)+' · '+pl.format(nearest.v)+' '+nearest.symbol;
+      }
       tip.style.display='block';tip.style.left=Math.max(3,Math.min(W-tip.offsetWidth-5,e.clientX-rect.left+8))+'px';tip.style.top=Math.max(4,e.clientY-rect.top-32)+'px';
     });
     overlay.addEventListener('pointerleave',()=>tip.style.display='none');
@@ -92,7 +132,7 @@ function render(){
     const ts=Math.max(start,raw),dir=s.direction;
     if(previous!==null){
       if(previousDir!=='NO_DATA'){
-        level+=({UP:1,DOWN:-1,NEUTRAL:0}[previousDir]||0)*(ts-previousT)/3600000;
+        level+=({UP:1,DOWN:-1,NEUTRAL:0}[previousDir]||0)*(axis.forward(ts)-axis.forward(previousT))/3600000;
         pts.push({t:ts,y:level,break:false});
       }
     }
@@ -104,7 +144,7 @@ function render(){
     previous=s;previousDir=dir;previousT=ts;have=true;
   }
   if(previous && previousDir!=='NO_DATA'){
-    level+=({UP:1,DOWN:-1,NEUTRAL:0}[previousDir]||0)*(end-previousT)/3600000;
+    level+=({UP:1,DOWN:-1,NEUTRAL:0}[previousDir]||0)*(axis.forward(end)-axis.forward(previousT))/3600000;
     pts.push({t:end,y:level,break:false});
   }
   if(pts.length){
@@ -123,6 +163,9 @@ function render(){
       const choose=()=>{selected=c.s.id;showInfo(c.s)};
       node.addEventListener('click',choose);node.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();choose()}});
     }
+  }
+  if(!pts.length&&q.length){
+    el('text',{x:l+10,y:t+18,'text-anchor':'start'},latest?.direction==='NO_DATA'?'AI: brak wiarygodnego kierunku':'AI: oczekiwanie na analizę');
   }
   showInfo(signals.find(s=>s.id===selected)||latest);
   const run=data.run,collector=data.collector;
