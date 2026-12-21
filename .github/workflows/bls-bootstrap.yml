@@ -1,0 +1,39 @@
+name: US30 BLS production baseline
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/bls-bootstrap.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: us30-collector
+  cancel-in-progress: false
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Record actual BLS data and verify persistence
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          BLS_API_KEY: ${{ secrets.BLS_API_KEY }}
+        run: |
+          python - <<'PY'
+          from monitor.common import DB
+          from monitor import bls,sources
+          db=DB()
+          state=bls.collect(db)
+          saved=sources.state(db,bls.KEY)
+          assert saved.get('status')=='OK' and len(saved.get('series',{}))==9
+          assert saved.get('series')==state.get('series')
+          print('VERIFIED_BLS_BASELINE',saved['attempted_at'],'series',len(saved['series']),'events',saved.get('events_added'),flush=True)
+          print('PERIODS',{k:v['period'] for k,v in bls.context(saved)['series'].items()},flush=True)
+          PY
