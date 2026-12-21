@@ -117,4 +117,17 @@ class ImpulseTests(unittest.TestCase):
         self.assertAlmostEqual(weighted["combined"]["net"],1)
         self.assertTrue(p.supports("UP",weighted))
         with self.assertRaises(RuntimeError):m.validate_analysis({**result,"assessments":aa[:-1]},fund,self.events)
+    def test_analysis_stores_no_data_when_proposed_direction_fails_guard(self):
+        tickers=[f"T{i:02}" for i in range(30)]
+        fund={"roster":tickers,"rows":[{"ticker":x,"weight":1/30} for x in tickers],"day":"2026-12-21","weight_date":"2026-12-18"}
+        result={"assessments":[assessment(x) for x in tickers],"direction":"DOWN","risk":"LOW","strength":"STRONG","headline":"test","reason":"test","fundamental_summary":"test","daily_summary":"test","invalidation":"test","change_event_keys":["e"]}
+        db=Mock();written=[]
+        db.upsert.side_effect=lambda table,rows,**kw:written.extend(rows)
+        db.get.side_effect=lambda table,params:[{"id":written[-1]["id"],"direction":written[-1]["direction"]}]
+        with patch.object(m,"api_request",return_value=(result,set())),patch.object(m,"compact_fund_for_ai",return_value={}):
+            record=m.analyze(db,fund,{},self.events,["e"],None,{},{},"hash")
+        self.assertEqual(record["direction"],"NO_DATA")
+        self.assertEqual(record["evidence"]["proposed_direction"],"DOWN")
+        self.assertEqual(record["evidence"]["methodology"],p.VERSION)
+        self.assertAlmostEqual(record["evidence"]["weighted_impact"]["combined"]["net"],1)
 if __name__=="__main__":unittest.main()
