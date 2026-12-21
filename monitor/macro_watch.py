@@ -231,7 +231,7 @@ def window(at,cal):
     """
     loc=at.astimezone(NY)
     choices=[event_at(loc.date(),s) for s in SLOTS]
-    eligible=[t for t in choices if -timedelta(minutes=12)<=t-loc<=timedelta(minutes=12)]
+    eligible=[t for t in choices if -timedelta(minutes=12)<=t-loc<=timedelta(minutes=17)]
     if not eligible:return None,[]
     target=min(eligible,key=lambda x:abs((x-loc).total_seconds()))
     slot=target.strftime("%H:%M")
@@ -376,6 +376,12 @@ def probe(group,target,scheduled,at):
         text,status=get(u,{"ir.eia.gov"})
         if not text:return [],status
         doc=(parse_eia_gas if group=="EIA_GAS" else parse_eia_oil_summary)(text,target,at,scheduled)
+        # The oil CSV is a second official format, used only if the summary
+        # returned successfully but its format/current period was unusable.
+        if not doc and group=="EIA_OIL":
+            csv_text,csv_status=get(EIA_OIL_CSV,{"ir.eia.gov"})
+            if csv_text:doc=parse_eia_oil_csv(csv_text,target,at,scheduled)
+            elif csv_status in ("HTTP_403","HTTP_429"):return [],csv_status
         return ([doc] if doc else []),"OK" if doc else "NOT_CURRENT_RELEASE"
     return [],"UNSUPPORTED"
 
@@ -406,14 +412,19 @@ def direct_evidence(row):
 
 def watch(db,at=None,wait=True):
     at=at or now()
+    # The existing 15-minute external cron starts the preceding cycle.
+    # Refresh the cached calendar even outside the window, for budget planning.
     cal=calendar(db,at)
     target,due=window(at,cal)
     result={"at":at.isoformat(),"target":target.isoformat() if target else None,"calendar_health":cal.get("health"),"status":"NO_SCHEDULED_WINDOW","events":0,"sources":{}}
     if not target or not due:return result
+    prior=sources.state(db,KEY)
+    if prior.get("target")==target.isoformat() and prior.get("status")=="CAPTURED" and not any(v.get("status") not in ("OK","HTTP_403","HTTP_429") for v in prior.get("sources",{}).values()):
+        return {**result,"status":"ALREADY_CAPTURED"}
     groups={r["group"]:r for r in due}
     # Never sleep beyond the bounded window. Poll only after the scheduled
     # time; independent parallel fetches each >=20 seconds apart.
-    if wait and target>now():clock.sleep(min(720,max(0,(target-now()).total_seconds())))
+    if wait and target>now():clock.sleep(min(1020,max(0,(target-now()).total_seconds())))
     if now()<target:return {**result,"status":"BEFORE_RELEASE"}
     until=target+timedelta(minutes=3)
     pending=set(groups);events={}
@@ -432,12 +443,36 @@ def watch(db,at=None,wait=True):
         # Store immediately, before any paid analysis or remaining retries.
         if events:
             sources.upsert_events(db,list(events.values()))
-            until=min(until,now()+timedelta(seconds=30))
-        if events or not wait or now()>=until or not pending:break
+            # Briefly accommodate simultaneous releases; never wait the full
+            # window on unrelated sources after a first valid document.
+            if len(events)==1:until=min(until,now()+timedelta(seconds=25))
+        if not wait or now()>=until or not pending:break
         clock.sleep(min(20,max(0,(until-now()).total_seconds())))
     result.update(status="CAPTURED" if events else "NO_CURRENT_RELEASE",events=len(events),event_ids=list(events),completed_at=stamp())
     sources.put(db,KEY,result)
     return result
+
+
+def reserved_budget(cal,at):
+    """Preserve capacity for one important scheduled release, not extra spend.
+    Confirmed releases get a reserve. Inaccessible calendars only use narrow
+    conventional probe windows; they do not assert a publication.
+    """
+    loc=at.astimezone(NY)
+    if loc.weekday()>4 and not any(r.get("scheduled_at") for r in cal.get("entries",[])):return 0.0
+    # Reserve for the next release in the *same UTC budget day*.
+    for row in cal.get("entries",[]):
+        try:t=datetime.fromisoformat(row["scheduled_at"])
+        except (ValueError,TypeError,KeyError):continue
+        if at<t and t.astimezone(timezone.utc).date()==at.astimezone(timezone.utc).date():return .60
+    # At Sunday evening UTC the Monday US session shares the UTC budget day
+    # only when local time has already crossed UTC midnight. Avoid guessing
+    # holidays: reserve conservatively for common windows on missing calendars.
+    if loc.weekday()<=4:
+        health=cal.get("health",{})
+        if any(health.get(k)!="OK" for k in ("BLS","BEA","CENSUS")) and loc.time()<time(10,0):return .60
+        if loc.weekday() in (2,3) and any(health.get(k)!="OK" for k in ("EIA_OIL","EIA_GAS")) and loc.time()<time(12,0):return .60
+    return 0.0
 
 def main():
     parser=argparse.ArgumentParser()
