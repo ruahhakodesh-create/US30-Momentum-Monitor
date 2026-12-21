@@ -780,7 +780,9 @@ def materiality_gate(db,fund,prev,active,new,reviews,delta,fp,coverage):
     held=set(old.get("held_keys",[])) & set(active_by)
     new_keys={r["event_key"] for r in new}
     eligible=sorted((held|new_keys)&set(active_by))
-    tracked=set(old.get("blocking_keys",[]))
+    prior_gate=((prev or {}).get("evidence") or {}).get("materiality_gate") or {}
+    inherited=(prior_gate.get("verdict") or {}).get("blocking_keys",[])
+    tracked=set(old.get("blocking_keys",inherited))
     resolved=materiality.resolved_blockers(tracked,reviews)
     resolved_by={r["event_key"]:r for r in old.get("resolved_blockers",[]) if r.get("event_key") in tracked}
     resolved_by.update({r["event_key"]:r for r in resolved})
@@ -794,7 +796,8 @@ def materiality_gate(db,fund,prev,active,new,reviews,delta,fp,coverage):
                 "delta":fp if delta else None,"resolved":resolved})
     if old.get("input_hash")==key and old.get("verdict"):
         return old["verdict"],old,True
-    if prev and not new_keys and not delta and not resolved:
+    seed=bool(prev and prev.get("direction")=="NO_DATA" and not old and not inherited and blocker_rows)
+    if prev and not new_keys and not delta and not resolved and not seed:
         return None,old,True
     e=(prev or {}).get("evidence") or {}
     prior={"direction":(prev or {}).get("direction"),"risk":(prev or {}).get("risk"),
@@ -1002,9 +1005,13 @@ def run_monitor(db,mode,collect=True):
             if len(active)>120:raise RuntimeError("Too many active events for safe analysis")
             gate_state=control(db,"materiality_gate") or {}
             same_prior=gate_state.get("previous_id")==((prev or {}).get("id"))
-            blocked=materiality.resolved_blockers(gate_state.get("blocking_keys",[]),reviews) if same_prior else []
+            prior_gate=((prev or {}).get("evidence") or {}).get("materiality_gate") or {}
+            inherited=(prior_gate.get("verdict") or {}).get("blocking_keys",[])
+            tracked=gate_state.get("blocking_keys",inherited) if same_prior else inherited
+            blocked=materiality.resolved_blockers(tracked,reviews)
+            seed=bool(prev and prev.get("direction")=="NO_DATA" and not same_prior and not inherited and materiality.relevant_blockers(reviews))
             retry=bool(same_prior and (gate_state.get("verdict") or {}).get("action")=="ANALYZE")
-            should_gate=bool(new or material_delta or blocked or retry or (not prev and active))
+            should_gate=bool(new or material_delta or blocked or retry or seed or (not prev and active))
             if fast_only and not new:should_gate=False
             if not should_gate:
                 report["analysis"]="NO_NEW_MATERIAL_INFORMATION"
@@ -1017,12 +1024,23 @@ def run_monitor(db,mode,collect=True):
                     report["analysis"]="MATERIALITY_HOLD"
                     # A material fundamental delta is not advanced on HOLD:
                     # retain it for reconsideration together with new facts.
+                elif int(gstate.get("sol_attempts",0))>=2:
+                    report["analysis"]="MATERIALITY_SOL_RETRY_LIMIT"
+                    status="PARTIAL"
                 else:
                     roster=verify_roster(db,fund)
                     eligible=sorted(set(gstate.get("held_keys",[]))&{e["event_key"] for e in active})
                     gate_context={"input_hash":gstate["input_hash"],"verdict":verdict,"resolved_blockers":gstate.get("resolved_blockers",[]),
                                   "coverage_evidence_keys":verdict["evidence_keys"] if verdict["basis"]=="BLOCKER_RESOLVED" else []}
-                    record=analyze(db,fund,roster,active,eligible,prev,health,delta if material_delta else {},fp,coverage,gate_context)
+                    # Do not keep charging for an identical invalid/incomplete analysis.
+                    # A blocked budget is not an attempted paid call.
+                    try:
+                        record=analyze(db,fund,roster,active,eligible,prev,health,delta if material_delta else {},fp,coverage,gate_context)
+                    except Exception as exc:
+                        if not (isinstance(exc,RuntimeError) and str(exc) in ("API budget exhausted","API budget reserved for scheduled macro release")):
+                            gstate["sol_attempts"]=int(gstate.get("sol_attempts",0))+1
+                            set_control(db,"materiality_gate",gstate)
+                        raise
                     mark_processed(db,record["evidence"]["processed_keys"])
                     set_control(db,"fundamentals",{"hash":fp,"values":values})
                     report.update({"analysis":"COMPLETED","signal":record["direction"],"signal_id":record["id"]})
