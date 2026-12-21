@@ -81,10 +81,11 @@ def poll_one(name,config,roster,at):
     except Exception as e:return [],{"status":type(e).__name__,"mode":"DISCOVERY" if enabled else "SHADOW"}
 def collect_wires(db,roster):
     at=now();prior=sources.state(db,"wire_pilot")
+    if len(set(roster))!=30:return {name:{"status":"ROSTER_INCOMPLETE"} for name in FEEDS}
     # Keep comparisons of match counts/age only. Do not retain wire body text.
     health={};active=[]
     seen={};cutoff=(at-timedelta(days=3)).isoformat()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         jobs={n:pool.submit(poll_one,n,c,roster,at) for n,c in FEEDS.items()}
         for name,f in jobs.items():
             rows,meta=f.result()
@@ -120,7 +121,7 @@ def exa_usage(db):
 def get_exa_status(db):
     at=now().astimezone(timezone.utc);u=exa_usage(db)
     calls=[r for r in u.get("calls",[]) if str(r.get("at",""))[:7]==at.strftime("%Y-%m")]
-    return {"status":u.get("status","READY" if os.getenv("EXA_API_KEY","").strip() else "MISSING_KEY"),
+    return {"status":u.get("status","READY") if os.getenv("EXA_API_KEY","").strip() else "MISSING_KEY",
             "key_configured":bool(os.getenv("EXA_API_KEY","").strip()),"day_calls":sum(str(r.get("at",""))[:10]==at.date().isoformat() for r in calls),"month_calls":len(calls),
             "estimated_month_max_usd":round(len(calls)*.004,4),"last":u.get("last")}
 def exa_search(db,row,at=None):
@@ -132,6 +133,8 @@ def exa_search(db,row,at=None):
     if not key:return []
     u=exa_usage(db);calls=[r for r in u.get("calls",[]) if str(r.get("at",""))[:7]==at.strftime("%Y-%m")]
     event=row["event_key"];today=at.date().isoformat()
+    title=str(row.get("payload",{}).get("title") or "")[:300]
+    if not title:return []
     if len(calls)>=MAX_MONTHLY or sum(str(r.get("at",""))[:10]==today for r in calls)>=MAX_DAILY:return []
     if any(r.get("event")==event and str(r.get("at",""))[:10]==today for r in calls):return []
     if u.get("cooldown_until","")>at.isoformat():return []
@@ -140,8 +143,6 @@ def exa_search(db,row,at=None):
     # An external account's billing/other usage is not visible here.
     call={"at":at.isoformat(),"event":event,"status":"ATTEMPTED"};calls.append(call)
     sources.put(db,EXA_KEY,{"calls":calls,"status":"ATTEMPTED","last":at.isoformat()})
-    title=str(row.get("payload",{}).get("title") or "")[:300]
-    if not title:return []
     body={"query":title+" original dated source and confirmed new facts, not old republications",
           "objective":"Find original issuer, regulatory/government documents or reliable independent reporting on this exact event. Distinguish publication date from event date. Return actual relevant passages and original URLs.",
           "type":"lite","numResults":5,"startPublishedDate":(at-timedelta(days=4)).isoformat(),
