@@ -501,6 +501,10 @@ def verify_batch(db,batch,recent,fund,_direct=None):
         allowed=urls if not direct[r["event_key"]] else {normalized_url(x["url"]) for x in direct[r["event_key"]]}
         matched=list(dict.fromkeys(u for u in v.get("sources",[]) if normalized_url(u) in allowed))
         fact_time=v.get("published_at")
+        # BLS supplies an observation timestamp but no release timestamp. A null
+        # model publication date is therefore valid when direct evidence exists.
+        observed_doc=next((x for x in direct[r["event_key"]] if x.get("origin")=="DIRECT_BLS_API" and normalized_url(x["url"]) in {normalized_url(u) for u in matched}),None)
+        if observed_doc:fact_time=observed_doc["observed_at"]
         precision=None
         if status=="verified":
             try:
