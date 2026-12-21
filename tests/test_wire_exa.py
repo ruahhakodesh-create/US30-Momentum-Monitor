@@ -57,6 +57,13 @@ class WireExaTests(unittest.TestCase):
         with patch.object(w,"poll_one",side_effect=fake),patch.object(w.sources,"state",return_value={}),patch.object(w.sources,"put"),patch.object(w.sources,"upsert_events") as upsert:
             w.collect_wires(self.db,roster)
         self.assertEqual({r["id"] for r in upsert.call_args.args[1]},{"wire_gn_earnings","wire_gn_press"})
+    def test_denied_and_empty_feed_backoff_preserves_diagnostics(self):
+        previous={"health":{n:{"status":"HTTP_403" if n.startswith("wire_gn") else "EMPTY_FEED","last_poll_at":self.at.isoformat()} for n in w.FEEDS},"totals":{n:{"polls":1,"successful_polls":0} for n in w.FEEDS}}
+        with patch.object(w,"now",return_value=self.at+timedelta(minutes=15)),patch.object(w.sources,"state",return_value=previous),patch.object(w.sources,"put") as put,patch.object(w.sources,"upsert_events"),patch.object(w,"poll_one") as poll:
+            health=w.collect_wires(self.db,list(w.ALIASES))
+            poll.assert_not_called()
+            self.assertTrue(all(x["cached"] for x in health.values()))
+            self.assertTrue(all(x["polls"]==1 for x in put.call_args.args[2]["totals"].values()))
     def test_exa_verifier_requires_exact_quote_and_date(self):
         doc={"url":"https://www.microsoft.com/news","provider_publication":"2026-12-21T09:00:00Z","excerpt":"December 21, 2026. Microsoft announces a material update to its financial guidance."}
         item={"id":"0","fact":"Microsoft updated guidance","published_at":"2026-12-21","date_quote":"December 21, 2026","fact_quote":"Microsoft announces a material update to its financial guidance","url":doc["url"],"relevance":"guidance","affected":["MSFT"]}
