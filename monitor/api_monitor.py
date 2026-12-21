@@ -498,9 +498,9 @@ def verify_exa_batch(db,batch,recent,fund):
     if not os.getenv("EXA_API_KEY","").strip():return []
     docs={}
     for i,r in enumerate(batch):
-        # Prefer specific blockers and potential material events; do not
-        # search low-priority headlines purely because they exist.
-        if r["payload"].get("priority")=="M" and not r["payload"].get("blocker_retry"):continue
+        # The verification queue has already been triaged and deduplicated.
+        # Search Exa for every selected candidate lacking primary evidence,
+        # regardless of H/M priority. Never search the untriaged backlog.
         try:found=exa_research.exa_search(db,r)
         except Exception:found=[]
         if found:docs[str(i)]=found
@@ -511,8 +511,9 @@ def verify_exa_batch(db,batch,recent,fund):
                   "documents":docs,"already_verified":recent[:40],"asof":stamp()},2400)
     except (RuntimeError,ValueError,TypeError):
         return []
+    if not isinstance(result,dict) or not isinstance(result.get("items"),list):return []
     accepted=[];seen=set()
-    for item in result.get("items") or []:
+    for item in result["items"]:
         if not isinstance(item,dict):continue
         i=item.get("id")
         if not isinstance(i,str) or i not in docs or i in seen:continue
