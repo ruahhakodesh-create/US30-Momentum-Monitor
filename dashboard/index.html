@@ -173,6 +173,8 @@ function render(){
   if(run?.status==='BACKLOG')status+=' · Oczekująca weryfikacja: '+((run.unreviewed||0)+(run.pending||0));
   if(run?.highPriority)status+=' · Priorytetowe zdarzenia do sprawdzenia: '+run.highPriority;
   if(run?.status==='BUDGET_LIMIT')status+=' · Osiągnięty limit API lub rezerwa dla analizy — nasłuch niepełny';
+  if(run?.analysis==='MATERIALITY_HOLD')status+=' · Bez nowej analizy Sol: '+(run.materiality?.reason||'brak materialnej zmiany')+' (poprzedni sygnał bez zmian)';
+  if(run?.analysis==='MATERIALITY_SOL_RETRY_LIMIT')status+=' · Wstrzymano ponowienia tej samej analizy po 2 błędach';
   if(run?.status==='PAUSED')status+=' · Analiza wstrzymana';
   if(run?.status==='PARTIAL')status+=' · Niepełna weryfikacja źródeł';
   if(run?.status==='ERROR')status+=' · Błąd analizy — ostatni sygnał niezweryfikowany';
