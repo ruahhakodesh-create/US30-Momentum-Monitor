@@ -124,7 +124,7 @@ class ImpulseTests(unittest.TestCase):
         db=Mock();written=[]
         db.upsert.side_effect=lambda table,rows,**kw:written.extend(rows)
         db.get.side_effect=lambda table,params:[{"id":written[-1]["id"],"direction":written[-1]["direction"]}]
-        with patch.object(m,"api_request",return_value=(result,set())),patch.object(m,"compact_fund_for_ai",return_value={}):
+        with patch.object(m,"api_request",return_value=(result,set())),patch.object(m,"compact_fund_for_ai",return_value={}),patch.object(m,"stage_remaining",return_value=.60):
             record=m.analyze(db,fund,{},self.events,["e"],None,{},{},"hash")
         self.assertEqual(record["direction"],"NO_DATA")
         self.assertEqual(record["evidence"]["proposed_direction"],"DOWN")
