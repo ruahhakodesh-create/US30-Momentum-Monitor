@@ -32,6 +32,17 @@ jobs:
 
       - run: node tests/test_dashboard_panel.cjs
       - run: node tests/test_dashboard_state.cjs
+      - name: Validate free exact token-count endpoint for this release
+        if: github.ref == 'refs/heads/api-token-budget-fix'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          python - <<'PYCODE'
+          from monitor.api_monitor import count_analysis_input,SOL
+          count=count_analysis_input({"model":SOL,"instructions":"Return one JSON object.","input":"Token count integration probe (no generation).","reasoning":{"effort":"medium"},"text":{"format":{"type":"json_object"}},"store":False,"max_output_tokens":10000})
+          assert isinstance(count,int) and count>0, "Provider exact count unavailable"
+          print("PROVIDER_EXACT_COUNT",count,flush=True)
+          PYCODE
       - name: Check Exa credential presence (no API calls)
         env:
           EXA_API_KEY: ${{ secrets.EXA_API_KEY }}
