@@ -202,12 +202,13 @@ function makeView(data){
     status='Błąd systemu';statusTone='red';notice='Błąd ostatniego wykonania. Nie traktuj zapisanej oceny jako aktualnej.';noticeTone='red';
   }else if(run?.status==='BUDGET_LIMIT'||run?.budgetDeferred){status='Ograniczenie budżetu';statusTone='red';notice='Nie wszystkie informacje zostały zweryfikowane z powodu limitu API.';noticeTone='red'}
   else if(stale){status='Brak świeżego sprawdzenia';notice='Ostatnie sprawdzenie jest starsze niż 45 minut.'}
+  else if(run?.analysis==='WAITING_HOURLY_DECISION'){status='Czeka na kontrolę godzinową';notice='Nowe zweryfikowane fakty czekają na ocenę. Priorytetowe zdarzenia są analizowane bez czekania na godzinę.'}
   else if(run?.status==='BACKLOG'){status='Weryfikacja w toku'}
   else if(run?.status==='PARTIAL'){status='Niepełna weryfikacja'}
   else if(run?.status==='PAUSED'){status='Analiza wstrzymana'}
   else if(run?.status==='OK'){status='Monitoring działa';statusTone='green'}
   else if(run){status='Sprawdzanie danych'}
-  const invalid=!run||paused||stale||run.status==='PAUSED'||statusTone==='red'||suspended;
+  const invalid=!run||paused||stale||run.status==='PAUSED'||run.analysis==='WAITING_HOURLY_DECISION'||statusTone==='red'||suspended;
   const confirmed=hasContext&&!invalid&&['UP','DOWN'].includes(effective)&&c.confirmed_direction===effective;
   const active=confirmed?effective:null;
   const verdict=hasContext?verdicts[c.state]:['Nieustalone','Brak aktualnego kontekstu kierunkowego.','gray'];

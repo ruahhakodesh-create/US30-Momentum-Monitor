@@ -80,3 +80,41 @@ begin
   if public.monitor_api_remaining()<>2.404029 then raise exception 'Repriced ledger not reflected in budget'; end if;
 end $$;
 select 'PASS audited cache billing reconciliation' as result;
+
+-- New cost-first policy. This fixture is isolated from production.
+truncate public.api_calls;
+\ir ../db/cost_first_policy.sql
+do $$
+declare reserved_id uuid;
+begin
+  if public.monitor_api_remaining()<>1.25 then raise exception 'Daily cap'; end if;
+  if public.monitor_api_stage_remaining('analysis','gpt-6.2-sol')<>.60 then raise exception 'Full baseline reserve'; end if;
+  reserved_id:=public.monitor_reserve_api('analysis','gpt-6.2-sol',.60);
+  if reserved_id is null then raise exception 'Initial Sol denied'; end if;
+  update public.api_calls set cost_usd=.30,status='COMPLETED' where id=reserved_id;
+  if public.monitor_reserve_api('analysis','gpt-6.2-sol',.01) is not null then raise exception 'Second Sol allowed'; end if;
+  if public.monitor_reserve_api('analysis_incremental','gpt-6-luna',.24) is null then raise exception 'Lost cheap decision reserve'; end if;
+  if public.monitor_reserve_api('analysis_incremental','gpt-6-luna',.001) is not null then raise exception 'Incremental cap'; end if;
+  if public.monitor_reserve_api('triage','gpt-6-luna',.13) is null then raise exception 'Discovery cap'; end if;
+  if public.monitor_reserve_api('triage','gpt-6-luna',.001) is not null then raise exception 'Discovery cap bypass'; end if;
+  if public.monitor_reserve_api('verify_exa','gpt-6-luna',.12) is null then raise exception 'Indirect reserve'; end if;
+  if public.monitor_reserve_api('verify','gpt-6-luna',.001) is not null then raise exception 'Indirect cap bypass'; end if;
+  if public.monitor_reserve_api('verify_primary','gpt-6-luna',.06) is null then raise exception 'Lost primary source reserve'; end if;
+  if public.monitor_reserve_api('materiality_gate','gpt-6-luna',.10) is null then raise exception 'Decision gate reserve'; end if;
+  if public.monitor_api_remaining()<>.30 then raise exception 'Incorrect ledger accounting'; end if;
+end $$;
+truncate public.api_calls;
+do $$
+begin
+  insert into public.api_calls(stage,model,reserve_usd,cost_usd)
+    select 'verify','gpt-6-luna',.01,.001 from generate_series(1,4);
+  if public.monitor_reserve_api('verify','gpt-6-luna',.01) is not null then raise exception 'Fifth native search allowed'; end if;
+  insert into public.api_calls(stage,model,reserve_usd,cost_usd)
+    values('macro_pre_release','gpt-6-luna',.01,.001);
+  if public.monitor_reserve_api('macro_pre_release','gpt-6-luna',.01) is not null then raise exception 'Repeated consensus search'; end if;
+  if public.monitor_reserve_api('verify_format','gpt-6-luna',.01) is null then raise exception 'Search formatting incorrectly blocked'; end if;
+  insert into public.api_calls(created_at,stage,model,reserve_usd,cost_usd)
+    values(now()-interval '2 days','analysis','gpt-6.2-sol',9.95,9.95);
+  if public.monitor_api_remaining()>.05 then raise exception 'Lifetime cap'; end if;
+end $$;
+select 'PASS cost-first budget policy' as result;

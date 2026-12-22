@@ -27,7 +27,8 @@ class PacketTests(unittest.TestCase):
         self.assertFalse(errors);self.assertFalse(deferred)
     def test_cheap_batch_one_native_only_and_unattempted_pending(self):
         rows=[event(0,"H"),event(1,"M","systemic"),event(2),event(3),event(4),event(5),event(6)]
-        def review(db,batch,recent,fund,outcomes):
+        def review(db,batch,recent,fund,outcomes,search_keys):
+            self.assertEqual(search_keys,{"0"})
             for r in batch[:3]:outcomes[r["event_key"]]="NO_USABLE_SOURCE"
             return []
         with patch.object(m,"verify_exa_batch",side_effect=review) as cheap,patch.object(m,"verify_batch",side_effect=lambda db,batch,*a,**kw:[{**r,"status":"unverified"} for r in batch]) as native:

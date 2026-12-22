@@ -7,8 +7,8 @@ from .common import now,stamp
 from . import sources, analysis_window
 
 EXA_KEY="exa_research_usage"
-MAX_DAILY=50
-MAX_MONTHLY=1500
+MAX_DAILY=12
+MAX_MONTHLY=300
 EXA_URL="https://api.exa.ai/search"
 def valid_host(url,domain):
     try:
@@ -24,6 +24,10 @@ def get_exa_status(db):
     return {"status":u.get("status","READY") if os.getenv("EXA_API_KEY","").strip() else "MISSING_KEY",
             "key_configured":bool(os.getenv("EXA_API_KEY","").strip()),"day_calls":sum(str(r.get("at",""))[:10]==at.date().isoformat() for r in calls),"month_calls":len(calls),
             "estimated_month_max_usd":round(len(calls)*.004,4),"last":u.get("last")}
+def released_daily(at):
+    if not analysis_window.is_open(at):return 0
+    return min(MAX_DAILY,3*(1+(at.astimezone(analysis_window.WARSAW).hour-9)//3))
+
 def exa_search(db,row,at=None,outcome=None,reuse_documents=False):
     """One bounded search per unique event per day. Existing collector lock
     serializes writes; reserve attempt before network I/O. No extra endpoints,
@@ -37,7 +41,8 @@ def exa_search(db,row,at=None,outcome=None,reuse_documents=False):
     event=row["event_key"];today=at.date().isoformat()
     title=str(row.get("payload",{}).get("title") or "")[:300]
     if not title:return []
-    previous=next((r for r in reversed(calls) if r.get("event")==event and str(r.get("at",""))[:10]==today),None)
+    group=row.get("payload",{}).get("group_key") or event
+    previous=next((r for r in reversed(calls) if (r.get("event")==event or r.get("group")==group) and str(r.get("at",""))[:10]==today),None)
     if previous:
         if reuse_documents and previous.get("status") in ("OK","NO_USABLE_RESULTS"):
             docs=previous.get("documents",[])
@@ -45,12 +50,12 @@ def exa_search(db,row,at=None,outcome=None,reuse_documents=False):
                 if outcome is not None:outcome.update(attempted=True,status=previous["status"],cached=True)
                 return docs
         return []
-    if len(calls)>=MAX_MONTHLY or sum(str(r.get("at",""))[:10]==today for r in calls)>=MAX_DAILY:return []
+    if len(calls)>=MAX_MONTHLY or sum(str(r.get("at",""))[:10]==today for r in calls)>=released_daily(at):return []
     if u.get("cooldown_until","")>at.isoformat():return []
     # This project has no paid Exa allowance. A dedicated free-tier key is
-    # required; local 1500/month cap is within the published $10 allowance.
+    # required; local 300/month cap limits estimated search charges to $1.20.
     # An external account's billing/other usage is not visible here.
-    call={"at":at.isoformat(),"event":event,"status":"ATTEMPTED"};calls.append(call)
+    call={"at":at.isoformat(),"event":event,"group":group,"status":"ATTEMPTED"};calls.append(call)
     sources.put(db,EXA_KEY,{"calls":calls,"status":"ATTEMPTED","last":at.isoformat()})
     body={"query":title+" original dated source and confirmed new facts, not old republications",
           "objective":"Find original issuer, regulatory/government documents or reliable independent reporting on this exact event. Distinguish publication date from event date. Return actual relevant passages and original URLs.",
