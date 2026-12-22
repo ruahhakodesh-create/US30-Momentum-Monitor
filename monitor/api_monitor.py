@@ -518,36 +518,44 @@ def screen_session_batch(db,scope,recent,fund,session):
         "items":items,"confirmed":confirmed,"weights":{x["ticker"]:round(x["weight"],6) for x in fund["rows"]}},
         max(1800,36*len(scope)+800))
     rows=result.get("items") if isinstance(result,dict) else None
-    if not isinstance(rows,list) or len(rows)!=len(scope):raise RuntimeError("Incomplete session screening")
-    by={}
+    if not isinstance(rows,list):raise RuntimeError("Invalid session screening response")
+    by={};seen=set()
+    # Do not throw away a whole paid packet because a single ID or
+    # explanation is malformed. Persist only independently valid rows;
+    # every missing or rejected ID remains visibly awaiting selection.
     for x in rows:
-        if (not isinstance(x,list) or len(x)!=4 or type(x[0]) is not int or type(x[2]) is not int
-            or x[0] in by or x[1] not in ("H","M","W","D") or not isinstance(x[3],str)):
-            raise RuntimeError("Invalid session screening response")
-        n,code,ref,reason=x
-        if code=="W" and (ref!=-1 or reason not in WATCH_REASONS):raise RuntimeError("Invalid watch reason")
-        if code=="D" and not 0<=ref<len(known):raise RuntimeError("Invalid confirmed duplicate")
-        if code in ("H","M") and (not 12<=len(reason.strip())<=200 or reason.strip() in WATCH_REASONS):raise RuntimeError("Missing concrete session relevance")
+        if not isinstance(x,list) or not x or type(x[0]) is not int or not 0<=x[0]<len(scope):continue
+        n=x[0]
+        if n in seen:
+            by.pop(n,None);continue
+        seen.add(n)
+        if len(x)!=4 or type(x[2]) is not int or x[1] not in ("H","M","W","D") or not isinstance(x[3],str):continue
+        _,code,ref,reason=x
+        if code=="W" and (ref!=-1 or reason not in WATCH_REASONS):continue
+        if code=="D" and not 0<=ref<len(known):continue
+        if code in ("H","M") and (not 12<=len(reason.strip())<=200 or reason.strip() in WATCH_REASONS):continue
         by[n]=(code,ref,reason)
-    if set(by)!=set(range(len(scope))):raise RuntimeError("Incomplete session screening")
+    if not by:raise RuntimeError("No valid session screening items")
     # Downgrade no high-priority member simply because another headline
     # representing the same fact received M. Watch rows are NOT verified.
+    def representative(n,ref):
+        return ref if ref in by and by[ref][0] in ("H","M") and by[ref][1]==ref else n
     leaders={}
     for n,(code,ref,reason) in by.items():
         if code not in ("H","M"):continue
-        if not 0<=ref<len(scope) or by[ref][0] not in ("H","M") or by[ref][1]!=ref:ref=n
+        ref=representative(n,ref)
         if code=="H":leaders[ref]="H"
         else:leaders.setdefault(ref,"M")
     out=[]
-    for n,r in enumerate(scope):
-        code,ref,reason=by[n]
+    for n,(code,ref,reason) in sorted(by.items()):
+        r=scope[n]
         if code=="W":
             updated=screen_payload(r,session,"WATCH",reason,"M")
         elif code=="D":
             updated=screen_payload(r,session,"WATCH","VERIFIED_DUPLICATE","M")
             updated["status"]="duplicate";updated["payload"]["duplicate_of"]=known[ref]["event_key"]
         else:
-            if not 0<=ref<len(scope) or by[ref][0] not in ("H","M") or by[ref][1]!=ref:ref=n
+            ref=representative(n,ref)
             updated=screen_payload(r,session,"VERIFY",reason,leaders[ref],scope[ref]["event_key"])
         out.append(updated)
     save_reviews(db,out)
@@ -616,7 +624,7 @@ def screen_backlog_release(db):
     candidates=[r for r in reviews if r["status"]=="candidate"]
     recent=merge_active(verified_context(reviews),prev)[:60]
     updates,stats,errors=triage_candidates(db,pending+candidates,recent,fund,tracked)
-    stats.update(status="BUDGET_DEFERRED" if errors else "COMPLETED",at=stamp(),errors=errors)
+    stats.update(status="BUDGET_DEFERRED" if errors else "PARTIAL" if stats["selection_deferred"] else "COMPLETED",at=stamp(),errors=errors)
     set_control(db,"session_screen_release",stats)
     return stats
 

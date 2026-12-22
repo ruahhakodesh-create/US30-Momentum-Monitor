@@ -86,6 +86,13 @@ class SessionSelectionTests(unittest.TestCase):
         self.assertEqual(api.call_args.args[2],"triage")
         verify.assert_not_called();analyze.assert_not_called()
         control.assert_called_once()
+    def test_partial_provider_output_preserves_missing_and_malformed_ids(self):
+        rows=[event(0),event(1),event(2)]
+        with patch.object(m,"api_request",return_value=({"items":[[0,"W",-1,"COMMENTARY"],[1,"W",-1,"invented reason"]]},set())):
+            updates,stats,errors=m.triage_candidates(self.db,rows,[],self.fund)
+        self.assertEqual(len(updates),1)
+        self.assertEqual(stats["selection_deferred"],2)
+        self.assertEqual(updates[0]["payload"]["session_queue"],"WATCH")
     def test_bad_output_never_parks_or_accepts_unchecked_rows(self):
         row=event(1)
         with patch.object(m,"api_request",return_value=({"items":[[0,"W",-1,"invented reason"]]},set())):
