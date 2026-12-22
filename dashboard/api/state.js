@@ -27,7 +27,7 @@ module.exports=async function handler(req,res) {
       query('api_signals',{select:sigFields,asof:'lt.'+since,order:'asof.desc',limit:'1'}),
       query('api_monitor_runs',{select:'captured_at,status,summary',order:'captured_at.desc',limit:'1'}),
       query('collector_runs',{select:'captured_at,status,mode,summary',order:'captured_at.desc',limit:'1'}),
-      query('api_monitor_control',{select:'key,payload',key:'in.(macro_release_watch,macro_watch_calendar,impulse_monitor)',limit:'3'})
+      query('api_monitor_control',{select:'key,payload',key:'in.(macro_release_watch,macro_watch_calendar,impulse_monitor,directional_context)',limit:'4'})
     ]);
     const seen=new Set(), series=[];
     for (const q of quotes) {
@@ -40,6 +40,8 @@ module.exports=async function handler(req,res) {
     const raw=[...prior,...signals].sort((a,b)=>Date.parse(a.asof)-Date.parse(b.asof));
     const base=raw.at(-1), reaction=macro.find(x=>x.key==='impulse_monitor')?.payload||{};
     const current=reaction.current?.analysis_id===base?.id?reaction.current:null;
+    const context=macro.find(x=>x.key==='directional_context')?.payload||null;
+    const joinedContext=context?.analysis_id===base?.id?context:null;
     const byId=new Map(raw.map(x=>[x.id,x]));
     const all=[...raw];
     const transitions=[...(reaction.history||[])];
@@ -69,6 +71,7 @@ module.exports=async function handler(req,res) {
     return res.status(200).json({quotes:series,signals:all,latestQuote:quotes[0] || null,
       run:lastRun[0]?{at:lastRun[0].captured_at,status:lastRun[0].status,analysis:s.analysis||null,
         unreviewed:s.unreviewed||0,pending:s.verification_pending||0,unverified:s.unverified||0,pendingGroups:s.pending_groups??null,highPriority:s.high_priority_groups??null,budgetDeferred:!!s.budget_deferred,budgetPolicy:s.budget_policy||null,informationCoverage:s.information_coverage||null,macroReserve:s.macro_budget_reserve||0,error:s.error||null,materiality:s.materiality_gate?{action:s.materiality_gate.action||null,reason:s.materiality_gate.reason||null,basis:s.materiality_gate.basis||null,heldCount:s.materiality_gate.held_count||0,cached:!!s.materiality_gate.cached}:null}:null,
+      directionalContext:joinedContext,
       impulse:current?{at:current.at,status:current.status,raw:current.raw_scores||null,adjusted:current.adjusted_scores||null,effectiveDirection:current.effective_direction||null,initialPct:current.initial_pct??null,currentPct:current.current_pct??null,factor:current.factor??null,symbol:current.symbol||null,eventTime:current.event_time||null,suspended:!!current.suspended_until_new_analysis}:null,
       collector:collector[0]?{captured_at:collector[0].captured_at,status:collector[0].status,mode:collector[0].mode}:null,
       macro:{calendarAt:cal.at||null,calendarHealth:cal.health||{},upcoming,watch:{target:watch.target||null,status:watch.status||null,events:watch.events||0,completed_at:watch.completed_at||null}},serverTime:new Date().toISOString()});

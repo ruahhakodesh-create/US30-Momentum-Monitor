@@ -7,15 +7,16 @@
 <title>US30 Momentum Monitor</title>
 <style>
 :root{color-scheme:dark;--bg:#101317;--panel:#151a20;--ink:#e7ebef;--muted:#9aa7b5;--grid:#273039;--green:#32ca81;--red:#ef5c62}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:1280px;margin:auto;padding:clamp(16px,4vw,36px)}header{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}h1{font-size:clamp(22px,3vw,30px);margin:0;letter-spacing:-.03em}#quote{font-variant-numeric:tabular-nums;font-size:clamp(20px,3vw,29px);font-weight:600}.muted{color:var(--muted);font-size:12px}.chart{position:relative;background:var(--panel);border:1px solid var(--grid);border-radius:8px;margin-top:16px;min-height:320px;height:clamp(320px,57vh,620px);overflow:hidden}svg{display:block;width:100%;height:100%;touch-action:pan-y}svg text{font:12px system-ui;fill:var(--muted);font-variant-numeric:tabular-nums}svg .grid{stroke:var(--grid);stroke-width:1}svg .gap{fill:var(--muted);opacity:.055}svg .gap-edge{stroke:var(--muted);stroke-width:1;stroke-dasharray:3 4;opacity:.5}svg .market{stroke:var(--green);stroke-width:2.2;fill:none;stroke-linejoin:round;stroke-linecap:round}svg .signal{stroke:var(--red);stroke-width:2.5;fill:none;stroke-linejoin:round;stroke-linecap:round}svg .marker{fill:var(--red);stroke:var(--panel);stroke-width:2;cursor:pointer}svg .marker:focus{stroke:var(--ink);outline:none}#legend{display:flex;gap:18px;flex-wrap:wrap;margin:11px 0;color:var(--muted);font-size:13px}.line{display:inline-block;width:25px;height:2px;vertical-align:middle;margin-right:8px;background:var(--green)}.line.red{background:var(--red)}#info{margin-top:22px;border-top:1px solid var(--grid);padding-top:18px}#state{font-size:16px;font-weight:650;letter-spacing:.025em;margin:0 0 8px}#headline{font-weight:600;font-size:17px;margin:0 0 6px}#reason{margin:0 0 8px;max-width:90ch}#sources{display:flex;flex-wrap:wrap;gap:12px;font-size:12px}a{color:var(--muted);text-underline-offset:3px}#status{margin-top:12px;min-height:20px}dialog{background:var(--panel);color:var(--ink);border:1px solid var(--grid);border-radius:8px;padding:24px;width:min(90vw,360px)}dialog::backdrop{background:#0009}input,button{font:inherit;padding:10px;border:1px solid var(--grid);border-radius:5px;width:100%;margin-top:8px}input{background:var(--bg);color:var(--ink)}button{background:var(--ink);color:var(--bg);cursor:pointer}#loginError{color:var(--red);font-size:12px}#tip{position:absolute;background:var(--bg);border:1px solid var(--grid);border-radius:5px;padding:5px 8px;font-size:12px;pointer-events:none;white-space:nowrap;display:none}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:1280px;margin:auto;padding:clamp(16px,4vw,36px)}header{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}h1{font-size:clamp(22px,3vw,30px);margin:0;letter-spacing:-.03em}#context{margin-top:16px;padding:13px 15px;border:1px solid var(--grid);border-radius:8px;background:var(--panel)}#contextTitle{font-size:clamp(16px,2.4vw,20px);font-weight:650;margin-bottom:3px}#contextTitle[data-bias=UP]{color:var(--green)}#contextTitle[data-bias=DOWN]{color:var(--red)}#contextDetail{font-size:13px;color:var(--muted)}#quote{font-variant-numeric:tabular-nums;font-size:clamp(20px,3vw,29px);font-weight:600}.muted{color:var(--muted);font-size:12px}.chart{position:relative;background:var(--panel);border:1px solid var(--grid);border-radius:8px;margin-top:16px;min-height:320px;height:clamp(320px,57vh,620px);overflow:hidden}svg{display:block;width:100%;height:100%;touch-action:pan-y}svg text{font:12px system-ui;fill:var(--muted);font-variant-numeric:tabular-nums}svg .grid{stroke:var(--grid);stroke-width:1}svg .gap{fill:var(--muted);opacity:.055}svg .gap-edge{stroke:var(--muted);stroke-width:1;stroke-dasharray:3 4;opacity:.5}svg .market{stroke:var(--green);stroke-width:2.2;fill:none;stroke-linejoin:round;stroke-linecap:round}svg .signal{stroke:var(--red);stroke-width:2.5;fill:none;stroke-linejoin:round;stroke-linecap:round}svg .marker{fill:var(--red);stroke:var(--panel);stroke-width:2;cursor:pointer}svg .marker:focus{stroke:var(--ink);outline:none}#legend{display:flex;gap:18px;flex-wrap:wrap;margin:11px 0;color:var(--muted);font-size:13px}.line{display:inline-block;width:25px;height:2px;vertical-align:middle;margin-right:8px;background:var(--green)}.line.red{background:var(--red)}#info{margin-top:22px;border-top:1px solid var(--grid);padding-top:18px}#state{font-size:16px;font-weight:650;letter-spacing:.025em;margin:0 0 8px}#headline{font-weight:600;font-size:17px;margin:0 0 6px}#reason{margin:0 0 8px;max-width:90ch}#sources{display:flex;flex-wrap:wrap;gap:12px;font-size:12px}a{color:var(--muted);text-underline-offset:3px}#status{margin-top:12px;min-height:20px}dialog{background:var(--panel);color:var(--ink);border:1px solid var(--grid);border-radius:8px;padding:24px;width:min(90vw,360px)}dialog::backdrop{background:#0009}input,button{font:inherit;padding:10px;border:1px solid var(--grid);border-radius:5px;width:100%;margin-top:8px}input{background:var(--bg);color:var(--ink)}button{background:var(--ink);color:var(--bg);cursor:pointer}#loginError{color:var(--red);font-size:12px}#tip{position:absolute;background:var(--bg);border:1px solid var(--grid);border-radius:5px;padding:5px 8px;font-size:12px;pointer-events:none;white-space:nowrap;display:none}
 @media(max-width:600px){main{padding:14px}.chart{height:50vh;min-height:300px}#legend{gap:10px}svg text{font-size:10px}}
 </style>
 </head>
 <body>
 <main>
 <header><div><h1>US30</h1><div class="muted">Kontrakt YM — proxy indeksu, notowania mogą być opóźnione.</div></div><div id="quote">—</div></header>
+<section id="context" aria-live="polite" hidden><div id="contextTitle"></div><div id="contextDetail"></div></section>
 <div id="chart" class="chart"><svg id="svg" aria-label="Wykres notowań US30 i kierunku informacyjnego" role="img"></svg><div id="tip"></div></div>
-<div id="legend"><span><i class="line"></i>Notowanie YM</span><span><i class="line red"></i>Kierunek po kontroli impulsu — schemat, nie cena docelowa</span><span id="gapLegend" hidden>⋮ Przerwy w notowaniach skrócone</span></div>
+<div id="legend"><span><i class="line"></i>Notowanie YM</span><span><i class="line red"></i>Potwierdzony impuls po kontroli — schemat, nie cena docelowa</span><span id="gapLegend" hidden>⋮ Przerwy w notowaniach skrócone</span></div>
 <section id="info" aria-live="polite">
 <p id="state">OCZEKIWANIE NA DANE</p><p id="headline"></p><p id="reason"></p><div id="sources"></div><div id="status" class="muted"></div><div id="impulseStatus" class="muted" style="margin-top:5px"></div><div id="macroStatus" class="muted" style="margin-top:5px"></div>
 </section>
@@ -31,7 +32,7 @@ const risks={LOW:'niskie',ELEVATED:'podwyższone',HIGH:'wysokie',UNKNOWN:'nieust
 let data=null,selected=null,loading=false;
 function el(tag,attrs={},value){const n=document.createElementNS(NS,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));if(value!==undefined)n.textContent=value;svg.append(n);return n}
 function showInfo(s){
-  $('state').textContent=s?'SYGNAŁ '+(directions[s.direction]||'—')+(s.risk?' · Ryzyko: '+(risks[s.risk]||s.risk):''):'OCZEKIWANIE NA PIERWSZĄ ANALIZĘ';
+  $('state').textContent=s?'POTWIERDZONY IMPULS '+(s.direction==='NO_DATA'?'NIEUSTALONY':(directions[s.direction]||'—'))+(s.risk?' · Ryzyko: '+(risks[s.risk]||s.risk):''):'OCZEKIWANIE NA PIERWSZĄ ANALIZĘ';
   $('headline').textContent=s?.headline||'';
   $('reason').textContent=s?.reason||'';
   const sources=$('sources');sources.replaceChildren();
@@ -62,6 +63,27 @@ function makeTimeScale(start,end,quotes){
     return s?s.a+(x-s.u)/(s.v-s.u)*(s.b-s.a):end;
   }
   return {forward,inverse,total,gaps};
+}
+function showContext(c,run,imp,now){
+  $('context').hidden=!c;
+  if(!c)return;
+  const title=$('contextTitle'),detail=$('contextDetail');
+  const label={UP:'WZROSTOWE',DOWN:'SPADKOWE',NEUTRAL:'NIEJEDNOZNACZNE',NO_DATA:'NIEUSTALONE'};
+  const state={SUPPORTED:'bieżące informacje wspierają tło',BACKGROUND_INTACT:'brak potwierdzonego odwrócenia',BACKGROUND_UNCERTAIN:'brak potwierdzonego odwrócenia; wynik łączny niepewny',REVERSAL_RISK:'uwaga: możliwe odwrócenie — przeciwne informacje',OPPOSITE_EVIDENCE:'przeciwne przesłanki potwierdzone',ACTIVE_IMPULSE:'nowy potwierdzony impuls',NO_RELIABLE_BACKGROUND:'brak wiarygodnej przewagi'};
+  const mix={MIXED:'mieszane',UP_ONLY:'wzrostowe (niekoniecznie rozstrzygające)',DOWN_ONLY:'spadkowe (niekoniecznie rozstrzygające)',UNRESOLVED:'nierozstrzygnięte',NO_IMPULSE:'brak aktywnego impulsu'};
+  title.dataset.bias=c.bias;
+  title.textContent=(c.state==='REVERSAL_RISK'?'RYZYKO ODWRÓCENIA':('KIERUNEK INFORMACYJNY: '+(label[c.bias]||'—')))+' · '+(state[c.state]||'');
+  let parts=['Tło: '+(label[c.fundamental_direction]||'—'),'Bieżące impulsy: '+(mix[c.daily_mix]||'—'),'Ryzyko ostatniej analizy: '+(risks[c.risk]||'nieustalone')];
+  if(c.counterevidence&&c.state!=='REVERSAL_RISK'&&c.state!=='OPPOSITE_EVIDENCE')parts.push('Istnieją przeciwne informacje, lecz nie potwierdzają odwrócenia');
+  if(Number.isFinite(c.unknown_weight))parts.push('Niepewność bieżącej oceny: '+(c.unknown_weight*100).toFixed(2)+'% wagi');
+  if(c.analysis_at)parts.push('Ocena AI: '+time(c.analysis_at));
+  if(c.checked_at)parts.push('Ostatni przegląd: '+time(c.checked_at));
+  if(run?.unreviewed||run?.pending)parts.push('Nowe wiadomości nadal w weryfikacji');
+  if(imp?.suspended)parts.push('Uwaga: potwierdzony impuls wstrzymany przez kontrolę reakcji');
+  if(run?.analysis==='OUTSIDE_ANALYSIS_WINDOW')parts.push('Przerwa nocna — ocena historyczna');
+  else if(!run?.at||now-Date.parse(run.at)>45*60000||run.status==='ERROR'||run.status==='BUDGET_LIMIT')parts.push('Ograniczona aktualność — brak pełnej bieżącej weryfikacji');
+  parts.push('Kontekst informacyjny, nie potwierdzony trend ceny ani sygnał transakcyjny.');
+  detail.textContent=parts.join(' · ');
 }
 function render(){
   if(!data)return;
@@ -168,6 +190,7 @@ function render(){
     el('text',{x:l+10,y:t+18,'text-anchor':'start'},latest?.direction==='NO_DATA'?'AI: brak wiarygodnego kierunku':'AI: oczekiwanie na analizę');
   }
   showInfo(signals.find(s=>s.id===selected)||latest);
+  showContext(data.directionalContext,data.run,data.impulse,now);
   const run=data.run,collector=data.collector;
   let status=run?'Sprawdzenie: '+time(run.at):'Brak wykonań';
   if(run?.status==='BACKLOG')status+=' · Oczekująca weryfikacja: '+((run.unreviewed||0)+(run.pending||0));

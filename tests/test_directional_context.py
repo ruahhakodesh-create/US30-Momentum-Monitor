@@ -1,0 +1,52 @@
+import unittest
+from monitor import directional_context as c
+
+W={f"T{i:02}":1/30 for i in range(30)}
+
+def rows(f="UP", d="NEUTRAL", base="NO_MATERIAL_IMPULSE"):
+    return [{"ticker":t,"fundamental":f,"fundamental_impact":2 if f in c.SIGN else 0 if f=="NEUTRAL" else None,
+             "daily":d,"daily_impact":2 if d in c.SIGN else 0 if d=="NEUTRAL" else None,
+             "daily_basis":base,"combined":d,"combined_impact":2 if d in c.SIGN else 0 if d=="NEUTRAL" else None,
+             "information_transport":"COVERED","blocking_event_keys":[]} for t in W]
+
+class ContextTests(unittest.TestCase):
+    def test_no_new_impulse_keeps_background_not_confirmed(self):
+        for direction in ("UP","DOWN"):
+            a=rows(f=direction)
+            s=c.evaluate(a,W,confirmed="NO_DATA",risk="HIGH")
+            self.assertEqual((s["bias"],s["state"],s["confirmed_direction"]),(direction,"BACKGROUND_INTACT","NO_DATA"))
+            self.assertEqual(s["daily_mix"],"NO_IMPULSE")
+            self.assertAlmostEqual(s["scores"]["combined"]["net"],s["scores"]["fundamental"]["net"])
+            self.assertEqual(a[0]["combined"],"NEUTRAL") # historical record immutable
+    def test_mixed_and_unknown_not_erased(self):
+        a=rows()
+        for x in a[:6]:x.update(daily="UNKNOWN",daily_impact=None,daily_basis="UNRESOLVED_FACT",combined="UNKNOWN",combined_impact=None)
+        a[6].update(daily="UP",daily_impact=1,daily_basis="VERIFIED_IMPULSE",combined="UP",combined_impact=1)
+        a[7].update(daily="DOWN",daily_impact=1,daily_basis="VERIFIED_IMPULSE",combined="DOWN",combined_impact=1)
+        s=c.evaluate(a,W,"NO_DATA","HIGH")
+        self.assertEqual((s["bias"],s["daily_mix"],s["confirmed_direction"]),("UP","MIXED","NO_DATA"))
+        self.assertAlmostEqual(s["unknown_weight"],.2)
+        self.assertTrue(s["counterevidence"])
+    def test_real_opposition_alerts_before_confirmed_reversal(self):
+        a=rows(d="DOWN",base="VERIFIED_IMPULSE")
+        s=c.evaluate(a,W,confirmed="NO_DATA")
+        self.assertEqual((s["bias"],s["state"]),("NEUTRAL","REVERSAL_RISK"))
+        s=c.evaluate(a,W,confirmed="DOWN")
+        self.assertEqual((s["bias"],s["state"]),("DOWN","OPPOSITE_EVIDENCE"))
+    def test_non_decisive_fundamentals_do_not_create_bias(self):
+        a=rows(f="UNKNOWN")
+        s=c.evaluate(a,W)
+        self.assertEqual(s["bias"],"NO_DATA")
+    def test_incomplete_weights_rejected(self):
+        with self.assertRaises(ValueError):c.evaluate(rows()[:-1],W)
+    def test_source_gap_never_carried(self):
+        a=rows()[0];a["information_transport"]="SOURCE_GAP"
+        self.assertEqual(c.carry_background(a)["combined"],"NEUTRAL")
+    def test_snapshot_keeps_original_time(self):
+        s={"id":"old","asof":"2026-12-21T19:04:00+00:00","direction":"NO_DATA","risk":"HIGH","evidence":{"assessments":rows(),"index_weights":W}}
+        out=c.snapshot(s,{"unclassified_total":400},checked_at="2026-12-22T08:30:00+00:00")
+        self.assertEqual(out["analysis_at"],s["asof"])
+        self.assertEqual(out["coverage"]["unclassified_total"],400)
+        self.assertEqual(out["analysis_id"],"old")
+
+if __name__=="__main__":unittest.main()

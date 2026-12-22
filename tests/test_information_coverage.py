@@ -31,7 +31,7 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(c.summarize(info,{"CAT":.0685})["covered_weight"],.0685)
         row=stock()
         self.assertEqual(c.reconcile({"assessments":[row]},info,[]),["CAT"])
-        self.assertEqual((row["daily"],row["combined"],row["daily_impact"]),("NEUTRAL","NEUTRAL",0))
+        self.assertEqual((row["daily"],row["combined"],row["daily_impact"]),("NEUTRAL","UP",0))
         self.assertEqual((row["fundamental"],row["fundamental_impact"]),("UP",2))
 
     def test_no_recent_items_is_valid_primary_channel(self):

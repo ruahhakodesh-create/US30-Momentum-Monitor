@@ -75,7 +75,7 @@ def supports(direction,weighted):
     sign=SIGNS.get(direction)
     if not sign:return True
     c=weighted["combined"];d=weighted["daily"]
-    return sign*c["net"]>c["unknown_bound"]+1e-9 and sign*d["net"]>1e-9
+    return sign*c["net"]>c["unknown_bound"]+1e-9 and sign*d["net"]>d["unknown_bound"]+1e-9
 
 def choose_event(assessments,weights,events,direction):
     """Dominant index-wide group only. YM cannot identify single-stock causality."""

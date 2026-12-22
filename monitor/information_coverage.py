@@ -158,15 +158,18 @@ def reconcile(result, policy, events):
         # evidence assessment is necessary and the known material queue vetoes.
         if basis == "NO_MATERIAL_IMPULSE" and a.get("daily") in ("NEUTRAL", "UNKNOWN"):
             target = "NEUTRAL" if adequate and not material_pending else "UNKNOWN"
-            changed = a.get("daily") != target or a.get("combined") != target
+            combined = a.get("fundamental") if target == "NEUTRAL" else "UNKNOWN"
+            combined_impact = a.get("fundamental_impact") if target == "NEUTRAL" else None
+            changed = (a.get("daily") != target or a.get("combined") != combined
+                       or a.get("combined_impact") != combined_impact)
             if changed:
                 a["pre_coverage_daily"] = a.get("daily")
                 a["pre_coverage_combined"] = a.get("combined")
-                a.update(daily=target, combined=target, daily_impact=0 if target=="NEUTRAL" else None,
-                         combined_impact=0 if target=="NEUTRAL" else None, impulse_event_key=None)
+                a.update(daily=target, combined=combined, daily_impact=0 if target=="NEUTRAL" else None,
+                         combined_impact=combined_impact, impulse_event_key=None)
                 if target == "NEUTRAL":
                     a["daily_reason"] = "Brak materialnego impulsu wg oceny AI; działające alternatywne kanały."
-                    a["combined_reason"] = "Brak potwierdzonego bieżącego impulsu; fundamenty są odrębnym tłem."
+                    a["combined_reason"] = "Brak nowego materialnego impulsu; utrzymuję ocenę fundamentalną jako tło kierunkowe."
                 else:
                     a["daily_reason"] = "Istotna luka źródłowa lub oczekujący materialny fakt; brak rozstrzygnięcia."
                     a["combined_reason"] = "Brak wystarczającej oceny bieżącej; nie przenoszę samego tła."

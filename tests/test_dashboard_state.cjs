@@ -8,12 +8,13 @@ const t0=new Date(Date.now()-3600000).toISOString();
 const t1=new Date(Date.now()-1800000).toISOString();
 const t2=new Date(Date.now()-900000).toISOString();
 const base={id:'a',asof:t0,direction:'UP',risk:'LOW',strength:'STRONG',headline:'Fakt',reason:'Potwierdzona informacja',sources:['https://example.com']};
+let context={analysis_id:'a',bias:'UP',state:'BACKGROUND_INTACT',analysis_at:t0};
 let rows=[base],ctl={current:{analysis_id:'a',at:t1,transition_at:t1,effective_direction:'NO_DATA',risk:'HIGH',strength:'UNKNOWN',status:'OPPOSITE_REACTION',suspended_until_new_analysis:true,raw_scores:{combined:{net:.3}},adjusted_scores:{combined:{net:.3}}},history:[{analysis_id:'a',asof:t1,direction:'NO_DATA',risk:'HIGH',strength:'UNKNOWN',status:'OPPOSITE_REACTION'}]};
 global.fetch=async input=>{
  const u=new URL(input),table=u.pathname.split('/').at(-1);
  let value=[];
  if(table==='api_signals'&&u.searchParams.get('asof').startsWith('gte.'))value=rows;
- if(table==='api_monitor_control')value=[{key:'impulse_monitor',payload:ctl}];
+ if(table==='api_monitor_control')value=[{key:'impulse_monitor',payload:ctl},{key:'directional_context',payload:context}];
  return {ok:true,json:async()=>value};
 };
 async function get(){
@@ -27,10 +28,12 @@ async function get(){
  assert.equal(data.signals.at(-1).analysisAsOf,t0);
  assert.equal(data.impulse.suspended,true);
  assert.equal(data.signals[0].direction,'UP');
+ assert.equal(data.directionalContext.bias,'UP');
+ assert.equal(data.directionalContext.analysis_at,t0);
  // History expiry must not revive the original signal.
  ctl.history=[];data=await get();assert.equal(data.signals.at(-1).direction,'NO_DATA');
  // A new information analysis wins over stale reaction state.
  rows=[base,{...base,id:'b',asof:t2,direction:'DOWN'}];
- data=await get();assert.equal(data.signals.at(-1).direction,'DOWN');assert.equal(data.impulse,null);
+ data=await get();assert.equal(data.signals.at(-1).direction,'DOWN');assert.equal(data.impulse,null);assert.equal(data.directionalContext,null);
  console.log('PASS reaction transitions, history expiry, newer information analysis');
 })().catch(e=>{console.error(e);process.exit(1)});
