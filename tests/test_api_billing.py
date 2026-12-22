@@ -53,6 +53,27 @@ class BillingIntegrationTests(unittest.TestCase):
         self.assertEqual(db.call.call_args.kwargs['json']['usage']['input_count_method'],'provider_exact')
         self.assertTrue(output['ok'])
 
+    def test_small_triage_uses_exact_count_at_real_remaining_stage_budget(self):
+        # Production: $0.008287 discovery budget remained, but a small
+        # packet's previous byte reservation was $0.00933. No cap increase.
+        from monitor import api_monitor as m
+        from unittest.mock import patch, Mock
+        available=.008287
+        count=Mock(ok=True);count.json.return_value={"object":"response.input_tokens","input_tokens":7106}
+        result=Mock(ok=True);result.json.return_value={"status":"completed","usage":{"input_tokens":7106,"output_tokens":319},"output":[{"type":"message","content":[{"type":"output_text","text":"{\"items\":[]}"}]}]}
+        db=Mock()
+        def reserve(method,path,**kw):
+            if method=="POST":return "reserved" if kw["json"]["p_reserve"]<=available else None
+            return None
+        db.call.side_effect=reserve
+        with patch.object(m.analysis_window,"is_open",return_value=True),patch.dict("os.environ",{"OPENAI_API_KEY":"synthetic"}),patch.object(m.requests,"post",side_effect=[count,result]) as post,patch.object(m,"MACRO_RESERVE",0):
+            value,_=m.api_request(db,m.LUNA,"triage","test",{"items":[[0,"synthetic headline"]],"confirmed":"x"*24000},1800)
+        self.assertEqual(value,{"items":[]})
+        self.assertEqual(post.call_count,2)
+        self.assertTrue(post.call_args_list[0].args[0].endswith("/input_tokens"))
+        self.assertLess(db.call.call_args_list[0].kwargs["json"]["p_reserve"],available)
+        self.assertEqual(db.call.call_args.kwargs["json"]["usage"]["input_count_method"],"provider_exact")
+
     def test_insufficient_budget_never_calls_generation(self):
         from monitor import api_monitor as m
         from unittest.mock import patch, Mock

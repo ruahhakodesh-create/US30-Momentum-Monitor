@@ -122,7 +122,9 @@ def api_request(db,model,stage,instructions,data,max_output,search_calls=0):
     # and reserve for formatting separately. No expected cache discounts.
     input_bound=len(json.dumps(body,ensure_ascii=False).encode())+4000+search_calls*25000
     count_method="byte_bound"
-    if not search_calls and ((model==SOL and stage=="analysis") or (model==LUNA and stage=="triage" and len(data.get("items",[]))>=80)):
+    # Small triage retries also need exact counting: the shared verified
+    # context can dominate the byte estimate even for a single headline.
+    if not search_calls and ((model==SOL and stage=="analysis") or (model==LUNA and stage=="triage")):
         # The deployed count endpoint requires typed input messages rather
         # than the string shorthand. Use identical input in both requests.
         body["input"]=[{"type":"message","role":"user","content":[{"type":"input_text","text":body["input"]}]}]
