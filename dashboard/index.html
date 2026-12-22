@@ -127,7 +127,7 @@ a:focus-visible,summary:focus-visible{outline:2px solid var(--green);outline-off
 <section class="freshness" aria-label="Aktualność danych">
   <div><div class="fresh-label">Ostatnie sprawdzenie</div><div class="fresh-value" id="checkedAt">—</div></div>
   <div><div class="fresh-label">Ostatnia pełna analiza AI</div><div class="fresh-value" id="analysisAt">—</div></div>
-  <div><div class="fresh-label">Godziny analiz</div><div class="fresh-value">Pn–pt 09:00–21:00 PL</div></div>
+  <div><div class="fresh-label">Godziny analiz</div><div class="fresh-value">Pn–pt 09:00–21:00 PL</div><div id="weightDate" class="status-detail">Wagi: —</div></div>
 </section>
 <section class="section" id="analysisSection" hidden>
   <h2>Ostatnia analiza informacyjna</h2>
@@ -228,9 +228,10 @@ function makeView(data){
   const queueN=!paused&&coverage?nonnegative(run?.unreviewed):null,queueP=!paused&&coverage?nonnegative(run?.pending):null;
   const selection=nonnegative(run?.selectionPending),watchCount=nonnegative(run?.watchCount);
   const awaitingScreen=queueN===null?null:queueN+(selection??0);
-  const queueValue=awaitingScreen!==null&&queueP!==null?number.format(awaitingScreen+queueP):'—';
+  const groups=nonnegative(run?.pendingGroups),quotaWait=nonnegative(run?.quotaWait);
+  const queueValue=awaitingScreen!==null&&queueP!==null?number.format(awaitingScreen+(groups??queueP)):'—';
   const unconfirmed=nonnegative(run?.unverified);
-  const queueNote=queueN!==null&&queueP!==null?number.format(awaitingScreen)+' do selekcji · '+number.format(queueP)+' do weryfikacji'+(watchCount!==null?' · '+number.format(watchCount)+' obserwowanych':'')+(unconfirmed!==null?' · '+number.format(unconfirmed)+' niepotwierdzonych':''):'Brak aktualnego pomiaru';
+  const queueNote=queueN!==null&&queueP!==null?number.format(awaitingScreen)+' do selekcji · '+number.format(groups??queueP)+' do weryfikacji'+(groups!==null&&groups!==queueP?' ('+number.format(queueP)+' nagłówków)':'')+(quotaWait?' · '+number.format(quotaWait)+' czeka na limit wyszukiwania':'')+(watchCount!==null?' · '+number.format(watchCount)+' obserwowanych':'')+(unconfirmed!==null?' · '+number.format(unconfirmed)+' niepotwierdzonych':''):'Brak aktualnego pomiaru';
   const coverageValue=coverage&&nonnegative(coverage.covered_count)!==null&&coverage.covered_count<=30?coverage.covered_count+'/30':'—';
   const coverageNote=coverage?.source_gap_tickers?.length?'Luki: '+coverage.source_gap_tickers.join(', '):coverageValue!=='—'?'Pokrycie kanałów, nie kompletność wiadomości':'Brak aktualnego pomiaru';
   const materialityNote=run?.analysis==='MATERIALITY_HOLD'?(run.materiality?.reason||'Nie stwierdzono materialnej zmiany.'):
@@ -253,6 +254,7 @@ function makeView(data){
     quote:q,quoteTime:q==='—'?'Brak notowania':formatDate(quote.bar_end)+(quote.status==='OK'?' · '+quote.symbol+' · możliwe opóźnienie':' · status: '+(quote.status||'nieustalony')),
     status,statusTone,notice,noticeTone,coverageValue,coverageNote,queueValue,queueNote,materialityNote,
     checkedAt:formatDate(run?.at),analysisAt:formatDate(c?.analysis_at||latest?.analysisAsOf||latest?.asof),
+    weightDate:/^\d{4}-\d{2}-\d{2}/.test(run?.weightDate||'')?'Wagi: zamknięcie '+run.weightDate.slice(8,10)+'.'+run.weightDate.slice(5,7)+'.'+run.weightDate.slice(0,4):'Wagi: —',
     latest,macro:data?.macro?.upcoming?.[0]||null,serverTime:formatDate(data?.serverTime)
   };
 }
@@ -271,7 +273,7 @@ function render(data){
   setText('coverageValue',v.coverageValue);setText('coverageNote',v.coverageNote);
   setText('queueValue',v.queueValue);setText('queueNote',v.queueNote);
   setText('monitorNote',v.materialityNote);$('monitorNote').hidden=!v.materialityNote;
-  setText('checkedAt',v.checkedAt);setText('analysisAt',v.analysisAt);
+  setText('checkedAt',v.checkedAt);setText('analysisAt',v.analysisAt);setText('weightDate',v.weightDate);
   setText('notice',v.notice);setTone('notice',v.noticeTone);$('notice').hidden=!v.notice;
   $('analysisSection').hidden=!v.latest;
   setText('headline',v.latest?.headline||'');setText('reason',v.latest?.reason||'');

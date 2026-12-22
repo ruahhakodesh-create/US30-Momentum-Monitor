@@ -28,6 +28,8 @@ assert.match(v.unknown,/18,61/);assert.equal(v.impulseValue,'NIEUSTALONY');
 assert.equal(v.coverageValue,'30/30');assert.equal(v.queueValue,'411');
 const selected=ctx.view({...data,run:{...data.run,unreviewed:2,selectionPending:3,pending:4,watchCount:248,unverified:22}});
 assert.equal(selected.queueValue,'9');assert.match(selected.queueNote,/5 do selekcji · 4 do weryfikacji · 248 obserwowanych · 22 niepotwierdzonych/);
+const grouped=ctx.view({...data,run:{...data.run,unreviewed:2,selectionPending:1,pending:20,pendingGroups:3,quotaWait:1,weightDate:'2026-12-21',watchCount:248}});
+assert.equal(grouped.queueValue,'6');assert.match(grouped.queueNote,/3 do weryfikacji \(20 nagłówków\).*1 czeka na limit wyszukiwania/);assert.equal(grouped.weightDate,'Wagi: zamknięcie 21.12.2026');
 assert.match(v.analysisAt,/21\.12/);assert.match(v.checkedAt,/22\.12/);
 ctx.render(data);
 assert.equal(elements.get('directionText').textContent,'BRAK SYGNAŁU');

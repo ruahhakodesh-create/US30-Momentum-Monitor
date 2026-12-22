@@ -42,6 +42,14 @@ class ContextTests(unittest.TestCase):
     def test_source_gap_never_carried(self):
         a=rows()[0];a["information_transport"]="SOURCE_GAP"
         self.assertEqual(c.carry_background(a)["combined"],"NEUTRAL")
+    def test_morning_weights_recompute_without_new_confirmation(self):
+        signal={"id":"old","asof":"2026-12-21T19:04:00+00:00","direction":"NO_DATA","risk":"HIGH","evidence":{"assessments":rows(),"index_weights":W,"weight_date":"2026-12-18"}}
+        weights={**W,"T00":.06,"T01":W["T01"]-(.06-W["T00"])}
+        out=c.snapshot(signal,current_weights=weights,weight_date="2026-12-21")
+        self.assertTrue(out["weights_recomputed"])
+        self.assertEqual(out["weight_date"],"2026-12-21")
+        self.assertEqual(out["confirmed_direction"],"NO_DATA")
+        self.assertEqual(signal["evidence"]["index_weights"],W)
     def test_snapshot_keeps_original_time(self):
         s={"id":"old","asof":"2026-12-21T19:04:00+00:00","direction":"NO_DATA","risk":"HIGH","evidence":{"assessments":rows(),"index_weights":W}}
         out=c.snapshot(s,{"unclassified_total":400},checked_at="2026-12-22T08:30:00+00:00")

@@ -94,14 +94,24 @@ def evaluate(assessments, weights, confirmed="NO_DATA", risk="UNKNOWN"):
                                 for a in rows)}
 
 
-def snapshot(signal, coverage=None, at=None, checked_at=None):
+def snapshot(signal, coverage=None, at=None, checked_at=None,current_weights=None,weight_date=None):
     if not signal: return None
     e = signal.get("evidence") or {}
     try:
         # Legacy assessments without the explicit basis cannot be reinterpreted.
         aa = e["assessments"]
         if not all("daily_basis" in a for a in aa): return None
-        context = evaluate(aa,e["index_weights"],signal["direction"],signal["risk"])
+        old_weights=e["index_weights"]
+        weights=current_weights if current_weights is not None and set(current_weights)==set(old_weights) else old_weights
+        reweighted=weights!=old_weights
+        context = evaluate(aa,weights,signal["direction"],signal["risk"])
+        # A weight refresh does not create a new confirmed impulse. It
+        # can, however, remove a previous confirmation that no longer has
+        # the required directional support; historical signal is immutable.
+        if reweighted and signal["direction"] in SIGN and (context["daily_direction"]!=signal["direction"] or context["combined_direction"]!=signal["direction"]):
+            context=evaluate(aa,weights,"NO_DATA",signal["risk"])
+        context["weight_date"]=weight_date if weights is current_weights and weight_date else e.get("weight_date")
+        context["weights_recomputed"]=reweighted
     except (KeyError,ValueError,TypeError):
         return None
     context.update(analysis_id=signal["id"],analysis_at=signal["asof"],

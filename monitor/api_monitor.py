@@ -6,7 +6,7 @@ from pathlib import Path
 import requests
 from .common import DB, now, stamp, clean, NY
 from .market import read_feed, news_url, collect_events, HEALTHY_SOURCE_STATES, lead_contracts, summarize_bars
-from . import sources, bls, macro_watch, materiality, exa_research, impulse, information_coverage, analysis_window, directional_context, analysis_references, api_billing, token_budget
+from . import sources, bls, macro_watch, materiality, exa_research, impulse, information_coverage, analysis_window, directional_context, analysis_references, api_billing, token_budget, morning_weights
 
 LUNA="gpt-6-luna"
 SOL="gpt-6.2-sol"
@@ -124,7 +124,7 @@ def api_request(db,model,stage,instructions,data,max_output,search_calls=0):
     count_method="byte_bound"
     # Small triage retries also need exact counting: the shared verified
     # context can dominate the byte estimate even for a single headline.
-    if not search_calls and ((model==SOL and stage=="analysis") or (model==LUNA and stage in ("triage","analysis_incremental"))):
+    if not search_calls and ((model==SOL and stage=="analysis") or (model==LUNA and stage in ("triage","analysis_incremental","verify_exa"))):
         # The deployed count endpoint requires typed input messages rather
         # than the string shorthand. Use identical input in both requests.
         body["input"]=[{"type":"message","role":"user","content":[{"type":"input_text","text":body["input"]}]}]
@@ -270,14 +270,16 @@ def get_fundamentals(db):
         fmp=p.get("fmp") or {}
         d["fmp"]={"source":"Financial Modeling Prep","retrieved_at":fmp.get("retrieved_at"),"status":fmp.get("status",{"provider":"NOT_COLLECTED"}),"data":fmp.get("data",{})}
         packed.append(clean(d))
+    daily_complete=bool(ctx["payload"].get("weights_complete"))
+    morning=morning_weights.overlay(packed,roster,control(db,morning_weights.KEY) or {},daily_complete)
     weights=[x["weight"] for x in packed]
-    if not ctx["payload"].get("weights_complete") or any(not isinstance(w,(float,int)) or w<=0 for w in weights) or abs(sum(weights)-1)>.0001 or len({x["weight_at"] for x in packed})!=1:
+    if not (daily_complete or morning) or any(not isinstance(w,(float,int)) or w<=0 for w in weights) or abs(sum(weights)-1)>.0001 or len({x["weight_at"] for x in packed})!=1:
         return None
     macro={}
     for key in ("DFF","DGS2","DGS10","T10Y2Y","BAMLH0A0HYM2","MORTGAGE30US","ICSA","UNRATE","CPIAUCSL","PCEPILFE","RSAFS","INDPRO","PAYEMS","PPIACO"):
         v=(ctx["payload"].get("fred") or {}).get(key)
         if isinstance(v,dict):macro[key]={"url":v.get("url"),"observations":(v.get("observations") or [])[:2],"error":v.get("error")}
-    return {"day":ctx["day"],"roster":sorted(roster),"rows":packed,"weight_date":packed[0]["weight_at"],"macro_context":macro,"fmp_coverage":ctx["payload"].get("fmp_coverage",{}),"fmp_status":ctx["payload"].get("fmp_status",{})}
+    return {"day":ctx["day"],"roster":sorted(roster),"rows":packed,"weight_date":packed[0]["weight_at"],"weight_source":"MORNING_CLOSE" if morning else "DAILY_CLOSE","macro_context":macro,"fmp_coverage":ctx["payload"].get("fmp_coverage",{}),"fmp_status":ctx["payload"].get("fmp_status",{})}
 
 def fundamental_values(fund):
     # Compare expectations themselves, not retrieval time, spot price, or moving-window labels.
@@ -404,20 +406,50 @@ def collect_market(db):
                   "quotes":{symbol:quote},"event_sources":health,"event_count":events}}])
     return {"quote_status":quote.get("status"),"events":events,"event_sources":{k:v.get("status") for k,v in health.items()}}
 
+def source_rank(payload):
+    """Prefer a usable original over an aggregator for the identical title.
+    This is transport routing, never verification or proof of materiality.
+    """
+    url=payload.get("url")
+    if not url_ok(url):return 0
+    if payload.get("source_type")=="OFFICIAL":return 2
+    try:
+        host=(urlsplit(url).hostname or "").lower().removeprefix("www.")
+        if host in sources.PUBLIC_PUBLISHERS and str(payload.get("theme") or "").startswith("company_"):return 1
+    except (ValueError,TypeError):pass
+    return 0
+
 def collect_candidates(db,source_lags=None):
     cutoff=(now()-timedelta(days=3)).isoformat()
     rows=pages(db,"market_events",{"select":"id,published_at,first_seen,payload","published_at":"gte."+cutoff,"order":"published_at.desc,id.asc"})
     reviews=pages(db,"api_event_reviews",{"select":"event_key,status,payload,published_at,event_id","published_at":"gte."+cutoff,"order":"published_at.desc,event_key.asc"})
     if source_lags is not None:source_lags.update(sources.first_seen_stats(rows))
-    seen={r["event_key"] for r in reviews}; pending={}
+    seen={r["event_key"]:r for r in reviews}; pending={};upgrades={}
     for r in rows:
         k=event_key(r)
-        if k in seen:continue
         p=r["payload"]
-        if k not in pending or (p.get("source_type")=="OFFICIAL" and pending[k]["payload"].get("source_type")!="OFFICIAL"):
+        old=seen.get(k)
+        if old:
+            # A stronger transport can resolve a selected or unconfirmed
+            # event under the same title without buying another search.
+            old=upgrades.get(k,old)
+            previous=old["payload"]
+            useful=source_rank(p)>source_rank(previous)
+            selected=previous.get("session_queue")=="VERIFY" or old["status"]=="unverified"
+            if old["status"] in ("candidate","unverified") and useful and (selected or source_rank(p)==2):
+                payload={a:p.get(a) for a in ("title","publisher","snippet","url","theme","source_type","feed","publication_time","publication_precision","bls_observation","macro_release_evidence")}
+                if selected:
+                    for field in ("group_key","priority","triage_version","triage_session","session_queue","session_screen_reason"):
+                        if field in previous:payload[field]=previous[field]
+                upgrades[k]={**old,"event_id":r["id"],"published_at":r["published_at"],"status":"candidate","payload":payload,"updated_at":stamp()}
+            continue
+        if k not in pending or source_rank(p)>source_rank(pending[k]["payload"]):
             pending[k]={"event_key":k,"event_id":r["id"],"published_at":r["published_at"],"payload":{a:p.get(a) for a in ("title","publisher","snippet","url","theme","source_type","feed","publication_time","publication_precision","bls_observation","macro_release_evidence")}}
     def priority(r):
         return (r["payload"].get("feed")!="macro_release",not sources.priority_trade_policy(r),r["payload"].get("source_type")!="OFFICIAL",not str(r["payload"].get("feed","")).startswith("company_"))
+    if upgrades:
+        save_reviews(db,list(upgrades.values()))
+        reviews=[upgrades.get(r["event_key"],r) for r in reviews]
     return sorted(pending.values(),key=priority),reviews
 
 def save_reviews(db,rows):
@@ -490,7 +522,7 @@ def session_queue_state(row,session,tracked=()):
     if row.get("status")!="candidate":return None
     if row["event_key"] in tracked:return "VERIFY"
     p=row["payload"]
-    if p.get("triage_version")!=SESSION_TRIAGE_VERSION or p.get("triage_session")!=session:
+    if p.get("triage_version")!=SESSION_TRIAGE_VERSION:
         return "SCREEN"
     state=p.get("session_queue")
     return state if state in ("VERIFY","WATCH") else "SCREEN"
@@ -566,14 +598,15 @@ def screen_session_batch(db,scope,recent,fund,session):
 def triage_candidates(db,candidates,recent,fund,tracked=()):
     """Rescreen the whole existing queue and fresh headlines in the same
     inexpensive pass; do not repeatedly buy searches for parked hypotheses.
-    Revisit each still-open hypothesis when the next Warsaw session begins.
+    Persist classifications across sessions until new source evidence or a
+    tracked blocker justifies reconsideration.
     Budget refusal leaves untouched rows visibly awaiting selection."""
     session=session_key();tracked=set(tracked)
     protected=[];todo=[]
     for r in candidates:
         if r.get("status") not in (None,"candidate"):continue
         p=r["payload"]
-        current=(p.get("triage_version")==SESSION_TRIAGE_VERSION and p.get("triage_session")==session and p.get("session_queue") in ("VERIFY","WATCH"))
+        current=(p.get("triage_version")==SESSION_TRIAGE_VERSION and p.get("session_queue") in ("VERIFY","WATCH"))
         if screen_protected(r,fund,tracked):
             if not current or p.get("session_queue")!="VERIFY" or p.get("priority")!="H":
                 protected.append(screen_payload(r,session,"VERIFY","PROTECTED_SOURCE_OR_BLOCKER","H",r["event_key"]))
@@ -583,7 +616,13 @@ def triage_candidates(db,candidates,recent,fund,tracked=()):
     # Fresh headlines take precedence if an existing budget cannot cover the
     # complete backlog; older candidates are judged, not expired by date.
     todo.sort(key=lambda r:r["published_at"],reverse=True)
-    todo.sort(key=lambda r:r.get("status") is not None)
+    # Three newest, then one oldest still-unselected headline. If the
+    # reservation only fits a partial packet, previous backlog still moves.
+    from collections import deque
+    queue=deque(todo);todo=[]
+    while queue:
+        for _ in range(min(3,len(queue))):todo.append(queue.popleft())
+        if queue:todo.append(queue.pop())
     chunks=[todo[i:i+SESSION_SCREEN_BATCH] for i in range(0,len(todo),SESSION_SCREEN_BATCH)]
     updates=list(protected);errors=[]
     screened=0
@@ -636,7 +675,12 @@ def candidate_representatives(candidates):
         groups.setdefault(r["payload"].get("group_key") or r["event_key"],[]).append(r)
     reps=[]
     for key,rows in groups.items():
-        chosen=next((r for r in rows if r["event_key"]==key),rows[0])
+        def prefer(r):
+            p=r["payload"]
+            try:waiting=now()<datetime.fromisoformat(p["verification_retry_at"])
+            except (KeyError,ValueError,TypeError):waiting=False
+            return (waiting,-source_rank(p),str(p.get("verification_last_visit") or ""),r["event_key"]!=key)
+        chosen=min(rows,key=prefer)
         reps.append(chosen)
     return sorted(reps,key=lambda r:(r["payload"].get("priority")!="H",
                r["payload"].get("source_type")!="OFFICIAL",r["published_at"]),reverse=False)
@@ -672,7 +716,7 @@ def compact_fund_for_ai(fund):
         packed.append(row)
     return {**fund,"rows":packed,"column_keys":columns,"encoding":"For every field listed in column_keys, each nested array uses the corresponding columns in order; null is missing."}
 
-def verify_exa_batch(db,batch,recent,fund,outcomes=None,search_keys=None):
+def verify_exa_batch(db,batch,recent,fund,outcomes=None,search_keys=None,prefetched_docs=None):
     """One inexpensive model request for a selected packet of documents.
     Outcomes distinguish an attempted, inconclusive review from no attempt.
     Original publishers are fetched before spending an Exa query.
@@ -680,8 +724,10 @@ def verify_exa_batch(db,batch,recent,fund,outcomes=None,search_keys=None):
     docs={}
     for i,r in enumerate(batch):
         key=r["event_key"]
-        try:found=sources.publisher_direct_evidence(r)
-        except Exception:found=[]
+        if prefetched_docs is not None and key in prefetched_docs:found=prefetched_docs[key]
+        else:
+            try:found=sources.publisher_direct_evidence(r)
+            except Exception:found=[]
         if not found and search_keys is not None and key not in search_keys:
             if outcomes is not None:outcomes[key]="DIRECT_SOURCE_UNAVAILABLE"
         elif not found and os.getenv("EXA_API_KEY","").strip():
@@ -831,11 +877,28 @@ def verification_order(row,weights,tracked):
     except (ValueError,TypeError,KeyError):published=0
     return (not bool(macro_watch.direct_evidence(row)),not sources.priority_trade_policy(row),
             row["event_key"] not in tracked,p.get("priority")!="H",
-            not marketwide_candidate(row),p.get("source_type")!="OFFICIAL",-weight,published)
+            str(p.get("verification_last_visit") or ""),not marketwide_candidate(row),p.get("source_type")!="OFFICIAL",-weight,published)
 
 def native_eligible(row,tracked):
     return (row["event_key"] in tracked or row["payload"].get("priority")=="H"
             or bool(macro_watch.direct_evidence(row)) or sources.priority_trade_policy(row))
+
+def next_research_slot(at):
+    local=at.astimezone(analysis_window.WARSAW)
+    for hour in (9,12,15,18):
+        t=local.replace(hour=hour,minute=0,second=0,microsecond=0)
+        if t>local:return t
+    t=(local+timedelta(days=1)).replace(hour=9,minute=0,second=0,microsecond=0)
+    while t.weekday()>=5:t+=timedelta(days=1)
+    return t
+
+def verification_due(row,fund,at):
+    # A newly available direct original may bypass any search-quota wait.
+    if macro_watch.direct_evidence(row) or sources.priority_trade_policy(row) or sec_direct_evidence(row,fund):return True
+    retry_at=row["payload"].get("verification_retry_at")
+    if not retry_at:return True
+    try:return at>=datetime.fromisoformat(retry_at)
+    except (ValueError,TypeError):return True
 
 def verification_room(db,stage):
     return min(stage_remaining(db,stage),max(0.0,float(db.rpc("monitor_api_remaining"))-protected_budget(LUNA,MACRO_RESERVE,MACRO_PRIORITY)))
@@ -904,6 +967,14 @@ def verify_selected_packet(db,representatives,recent,fund,tracked):
     eligible=[r for r in rest if r["event_key"] not in already_cheap]
     outcomes=dict(already_cheap)
     attempted_keys=set(already_cheap)
+    prefetched={}
+    for row in eligible:
+        if native_eligible(row,tracked):continue
+        key=row["event_key"]
+        try:prefetched[key]=sources.publisher_direct_evidence(row)
+        except Exception:prefetched[key]=[]
+        if not prefetched[key]:outcomes[key]="DIRECT_SOURCE_UNAVAILABLE"
+    eligible=[r for r in eligible if r["event_key"] not in outcomes]
     if eligible:
         count=cheap_packet_allowance(db,recent,len(eligible))
         if count<len(eligible):
@@ -913,7 +984,7 @@ def verify_selected_packet(db,representatives,recent,fund,tracked):
             attempted_keys.update(r["event_key"] for r in eligible[:count])
             try:
                 found=verify_exa_batch(db,eligible[:count],recent,fund,outcomes=outcomes,
-                    search_keys={r["event_key"] for r in eligible[:count] if native_eligible(r,tracked)})
+                    search_keys={r["event_key"] for r in eligible[:count] if native_eligible(r,tracked)},prefetched_docs=prefetched)
                 record(found);stats["cheap_reviewed"]+=sum(r["event_key"] in outcomes for r in eligible[:count])
                 recent=verified_context(found)+recent
             except (RuntimeError,ValueError,TypeError) as exc:remember_error(exc)
@@ -922,13 +993,16 @@ def verify_selected_packet(db,representatives,recent,fund,tracked):
     # candidate. Never search the entire remaining packet automatically.
     unresolved=[r for r in rest if r["event_key"] not in updates]
     fallback=[r for r in unresolved if r["event_key"] in attempted_keys and native_eligible(r,tracked)]
+    native_deferred=set()
     for row in fallback[:NATIVE_FALLBACK_PER_CYCLE]:
         key=row["event_key"]
         try:
             stats["native_attempted"]+=1
             found=verify_batch(db,[row],recent,fund,_direct={key:[]},_try_exa=False)
             record(found);recent=verified_context(found)+recent
-        except (RuntimeError,ValueError,TypeError) as exc:remember_error(exc)
+        except (RuntimeError,ValueError,TypeError) as exc:
+            if budget_error(exc):native_deferred.add(key)
+            remember_error(exc)
     # Close only a real, inconclusive low-cost verification. Priority
     # candidates still needing native verification stay in the queue.
     inconclusive=[]
@@ -944,6 +1018,20 @@ def verify_selected_packet(db,representatives,recent,fund,tracked):
         inconclusive.append(updated)
         if not urgent:stats["low_cost_unconfirmed"]+=1
     if inconclusive:save_reviews(db,inconclusive);record(inconclusive)
+    # Persist scheduling metadata only, never turn a blocked verification
+    # into a finding. Fair rotation allows other selected events to advance.
+    visited=[]
+    for row in packet:
+        key=row["event_key"]
+        actual=updates.get(key,row)
+        if actual["status"]!="candidate":continue
+        payload={**actual["payload"],"verification_last_visit":stamp()}
+        if key in native_deferred:
+            payload["verification_retry_at"]=next_research_slot(now()).isoformat()
+            payload["verification_wait_reason"]="NATIVE_BUDGET_OR_QUOTA"
+        visited.append({**actual,"payload":payload,"updated_at":stamp()})
+    if visited:save_reviews(db,visited);record(visited)
+    stats["waiting_for_quota"]=len(native_deferred)
     stats["verified"]=sum(r["status"]=="verified" for r in updates.values())
     stats["resolved"]=sum(r["status"]!="candidate" for r in updates.values())
     return list(updates.values()),stats,errors,deferred
@@ -1194,7 +1282,7 @@ def analyze(db,fund,roster,events,new_keys,prev,health,delta,fp,coverage=None,ga
     sid=digest({"previous":prev["id"] if prev else None,"events":sorted(new_keys),"fundamental":fp,"gate":(gate_context or {}).get("input_hash"),"methodology":VERSION})
     record={"id":sid,"asof":stamp(),"direction":result["direction"],"strength":result["strength"],"risk":result["risk"],
             "headline":result["headline"][:500],"reason":result["reason"][:1800],"sources":sources,
-            "evidence":{"methodology":VERSION,"model":model,"fundamental_hash":fp,"fundamental_day":fund["day"],"weight_date":fund["weight_date"],
+            "evidence":{"methodology":VERSION,"model":model,"fundamental_hash":fp,"fundamental_day":fund["day"],"weight_date":fund["weight_date"],"weight_source":fund.get("weight_source"),
                         "fundamental_mode":"REUSE_VALIDATED" if baseline else "FULL",
                         "fundamental_baseline_at":baseline["at"] if baseline else stamp(),
                         "fundamental_baseline_hash":baseline["hash"] if baseline else fp,
@@ -1354,7 +1442,7 @@ def run_monitor(db,mode,collect=True):
     global MACRO_RESERVE, MACRO_PRIORITY
     MACRO_RESERVE=0.0;MACRO_PRIORITY=False
     rid=os.getenv("GITHUB_RUN_ID",str(uuid.uuid4()))+"-"+os.getenv("GITHUB_RUN_ATTEMPT","1")+"-"+mode+("-"+str(uuid.uuid4())[:8] if not collect else "")
-    report={}; status="OK"
+    report={}; status="OK"; fund=None
     try:
         fund=get_fundamentals(db)
         source_metrics={}
@@ -1407,6 +1495,8 @@ def run_monitor(db,mode,collect=True):
         report["feed_health"]=health
         report["source_metrics"]=source_metrics
         if not fund:raise RuntimeError("Incomplete fundamentals or weights; run daily first")
+        report["weight_date"]=fund.get("weight_date")
+        report["weight_source"]=fund.get("weight_source")
         if (now().astimezone(NY).date()-date.fromisoformat(fund["day"])).days>5:raise RuntimeError("Stale fundamental snapshot")
         activation=control(db,"activation") or {}
         if mode=="all" and not activation.get("enabled"):
@@ -1499,14 +1589,17 @@ def run_monitor(db,mode,collect=True):
         if priority_cycle:representatives=[r for r in representatives if macro_watch.direct_evidence(r) or (not fast_only and sources.priority_trade_policy(r))]
         stock_weights={x["ticker"]:x["weight"] for x in fund["rows"]}
         representatives.sort(key=lambda r:verification_order(r,stock_weights,tracked))
+        ready=[r for r in representatives if verification_due(r,fund,now())]
+        report["verification_quota_wait"]=len(representatives)-len(ready)
         updates={}
         verification_errors=[]
         # Preserve decision-first and macro protection. Only the normal
         # verification queue is batched, not the high-cost Sol analysis.
         initial_ready=not priority_cycle and not prev and unreviewed==0 and not any(session_queue_state(r,session,tracked)=="SCREEN" for r in reviews) and bool(verified_context(reviews))
         if not (initial_ready or decision_first):
-            verified,packet_stats,verification_errors,packet_deferred=verify_selected_packet(db,representatives,recent,fund,tracked)
+            verified,packet_stats,verification_errors,packet_deferred=verify_selected_packet(db,ready,recent,fund,tracked)
             report["verification_packet"]=packet_stats
+            report["verification_quota_wait"]+=packet_stats.get("waiting_for_quota",0)
             budget_deferred=budget_deferred or packet_deferred
             budget_errors.extend(x for x in verification_errors if budget_error(RuntimeError(x)))
             updates.update({r["event_key"]:r for r in verified})
@@ -1650,7 +1743,8 @@ def run_monitor(db,mode,collect=True):
     if analysis_window.is_open(now()):
         try:
             stored_signal=latest(db,"api_signals")
-            context=directional_context.snapshot(stored_signal,report.get("information_coverage"),checked_at=stamp()) if report.get("information_coverage") and status not in ("ERROR","BUDGET_LIMIT") else None
+            context=directional_context.snapshot(stored_signal,report.get("information_coverage"),checked_at=stamp(),
+                current_weights={r["ticker"]:r["weight"] for r in fund["rows"]},weight_date=fund.get("weight_date")) if report.get("information_coverage") and fund and status not in ("ERROR","BUDGET_LIMIT") else None
             if context:
                 set_control(db,directional_context.CONTROL,context)
                 report["directional_context"]=context

@@ -65,12 +65,41 @@ class SessionSelectionTests(unittest.TestCase):
         self.assertEqual(information_coverage.assess(["MSFT"],{}, {},[row],[])["unresolved"],[])
         info=information_coverage.assess(["MSFT"],{}, {},[row],[],["b"])
         self.assertEqual(info["companies"]["MSFT"]["material_pending"],1)
-    def test_next_session_reevaluates_watch_without_expiry_or_direction(self):
+    def test_next_session_does_not_buy_identical_watch_selection(self):
         row=m.screen_payload(event("b",title="Synthetic material event"),"2026-12-01","WATCH","NO_CURRENT_LINK","M")
-        with patch.object(m,"api_request",side_effect=self.fixture_response):
-            rows,stats,_=m.triage_candidates(self.db,[row],[],self.fund)
-        self.assertEqual(rows[0]["payload"]["session_queue"],"VERIFY")
-        self.assertEqual(rows[0]["status"],"candidate")
+        with patch.object(m,"api_request") as api:
+            updates,stats,_=m.triage_candidates(self.db,[row],[],self.fund)
+            self.assertEqual(updates,[])
+            self.assertEqual(stats["requested"],0)
+            api.assert_not_called()
+            self.assertEqual(m.session_queue_state(row,m.session_key()),"WATCH")
+            promoted,_,_=m.triage_candidates(self.db,[row],[],self.fund,{"b"})
+            self.assertEqual(promoted[0]["payload"]["session_queue"],"VERIFY")
+            api.assert_not_called()
+    def test_old_selected_event_remains_in_verification_queue(self):
+        row=m.screen_payload(event("b"),"2026-12-01","VERIFY","specific fact","H")
+        with patch.object(m,"api_request") as api:
+            updates,stats,_=m.triage_candidates(self.db,[row],[],self.fund)
+        self.assertEqual(updates,[])
+        self.assertEqual(m.session_queue_state(row,m.session_key()),"VERIFY")
+        api.assert_not_called()
+    def test_original_publisher_reopens_same_selected_title_without_new_selection(self):
+        title="Synthetic corporate event"
+        key=m.digest(m.norm_title(title))
+        old=m.screen_payload(event(key,title=title,theme="company_MSFT",url="https://news.google.com/rss/articles/fixture"),m.session_key(),"VERIFY","specific fact","H")
+        old["payload"]["verification_retry_at"]="2026-12-24T12:00:00+01:00"
+        fresh={"id":"original","published_at":old["published_at"],"payload":{"title":title,"theme":"company_MSFT","url":"https://www.reuters.com/fixture","source_type":"NEWS"}}
+        with patch.object(m,"pages",side_effect=[[fresh],[old]]):
+            pending,reviews=m.collect_candidates(self.db)
+        self.assertEqual(pending,[])
+        self.assertEqual(reviews[0]["event_id"],"original")
+        self.assertEqual(reviews[0]["payload"]["priority"],"H")
+        self.assertNotIn("verification_retry_at",reviews[0]["payload"])
+        self.assertEqual(m.session_queue_state(reviews[0],m.session_key()),"VERIFY")
+    def test_best_direct_source_of_same_event_is_selected(self):
+        a=event("a",group_key="a",theme="company_MSFT",url="https://news.google.com/rss/articles/fixture")
+        b=event("b",group_key="a",theme="company_MSFT",url="https://www.reuters.com/fixture")
+        self.assertEqual(m.candidate_representatives([a,b])[0]["event_key"],"b")
     def test_broad_medium_topic_does_not_authorize_native_search(self):
         self.assertFalse(m.native_eligible(event(1),set()))
         self.assertTrue(m.native_eligible(event(1,priority="H"),set()))

@@ -19,6 +19,11 @@ def main():
             d=summary["daily"]
             if not d["weights_complete"] or any(n<30 for n in d["coverage"].values()) or d["roster_status"]=="FALLBACK_UNVERIFIED":status="PARTIAL"
         if a.mode in ("market","all"):
+            # Reuse the already scheduled 08:30 market cycle, never add a cron.
+            from . import morning_weights
+            if morning_weights.due(now()):
+                summary["morning_weights"]=morning_weights.refresh(db)
+                if summary["morning_weights"]["status"]=="FAILED":status="PARTIAL"
             # Existing external cron dispatches the preceding 15-minute cycle.
             # Capture before broad collection, inside the existing collector lock.
             from . import macro_watch
