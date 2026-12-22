@@ -8,6 +8,25 @@ async function query(table, params) {
   if (!response.ok) throw Error('database');
   return response.json();
 }
+const warsawParts=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Warsaw',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+function localParts(t){return Object.fromEntries(warsawParts.formatToParts(new Date(t)).filter(p=>p.type!=='literal').map(p=>[p.type,Number(p.value)]))}
+function dateKey(p){return [p.year,p.month,p.day].join('-')}
+async function sessionMove(quote,at){
+  const t=Date.parse(quote?.bar_end),price=Number(quote?.price);
+  if(!quote?.symbol||quote.status!=='OK'||!Number.isFinite(t)||t>at||!Number.isFinite(price)||price<=0)return null;
+  const local=localParts(t),today=localParts(at);
+  if(dateKey(local)!==dateKey(today)||local.hour<9)return null;
+  // Same local day, same dated contract, exact completed 09:00 bar.
+  const localUTC=Date.UTC(local.year,local.month-1,local.day,local.hour,local.minute,local.second);
+  const offset=localUTC-Math.floor(t/1000)*1000;
+  const baselineAt=Date.UTC(local.year,local.month-1,local.day,9)-offset;
+  try{
+    const rows=await query('api_price_bars',{select:'symbol,bar_end,price',symbol:'eq.'+quote.symbol,bar_end:'eq.'+new Date(baselineAt).toISOString(),limit:'1'});
+    const row=rows[0],base=Number(row?.price);
+    if(row?.symbol!==quote.symbol||Date.parse(row.bar_end)!==baselineAt||!Number.isFinite(base)||base<=0)return null;
+    return {symbol:quote.symbol,baselineAt:row.bar_end,latestAt:quote.bar_end,baseline:base,latest:price,points:price-base,pct:price/base-1};
+  }catch{return null}
+}
 module.exports=async function handler(req,res) {
   res.setHeader('Cache-Control','private, no-store, max-age=0');
   res.setHeader('X-Content-Type-Options','nosniff');
@@ -68,7 +87,8 @@ module.exports=async function handler(req,res) {
     const watch=macro.find(x=>x.key==='macro_release_watch')?.payload||{};
     const cal=macro.find(x=>x.key==='macro_watch_calendar')?.payload||{};
     const upcoming=(cal.entries||[]).filter(x=>Date.parse(x.scheduled_at)>Date.now()).sort((a,b)=>Date.parse(a.scheduled_at)-Date.parse(b.scheduled_at)).slice(0,4).map(x=>({event:x.event,scheduled_at:x.scheduled_at,source:x.source}));
-    return res.status(200).json({quotes:series,signals:all,latestQuote:quotes[0] || null,
+    const marketMove=await sessionMove(quotes[0],Date.now());
+    return res.status(200).json({quotes:series,signals:all,latestQuote:quotes[0] || null,marketMove,
       run:lastRun[0]?{at:lastRun[0].captured_at,status:lastRun[0].status,analysis:s.analysis||null,
         unreviewed:s.unreviewed||0,pending:s.verification_pending||0,unverified:s.unverified||0,pendingGroups:s.pending_groups??null,highPriority:s.high_priority_groups??null,budgetDeferred:!!s.budget_deferred,budgetPolicy:s.budget_policy||null,informationCoverage:s.information_coverage||null,macroReserve:s.macro_budget_reserve||0,error:s.error||null,materiality:s.materiality_gate?{action:s.materiality_gate.action||null,reason:s.materiality_gate.reason||null,basis:s.materiality_gate.basis||null,heldCount:s.materiality_gate.held_count||0,cached:!!s.materiality_gate.cached}:null}:null,
       directionalContext:joinedContext,

@@ -82,6 +82,7 @@ summary:hover,summary:focus-visible{color:var(--text)}
 .macro-line{display:flex;gap:14px;align-items:center;justify-content:space-between}
 .macro-time{font-size:clamp(18px,2.6vw,24px);font-weight:730;letter-spacing:-.025em;margin-top:4px}
 .macro-name{color:var(--muted);font-size:14px;overflow-wrap:anywhere;margin-top:4px;max-width:65ch}
+#marketMove[data-tone="green"]{color:var(--green)}#marketMove[data-tone="red"]{color:var(--red)}
 footer{padding:18px 0 0;color:var(--subtle);font-size:12px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px}
 a:focus-visible,summary:focus-visible{outline:2px solid var(--green);outline-offset:3px}
 @media(max-width:850px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.metric{min-height:123px}.hero{grid-template-columns:1fr;gap:15px}.hero-direction{font-size:clamp(31px,7vw,54px)}.hero-verdict{padding:13px 15px}}
@@ -93,12 +94,12 @@ a:focus-visible,summary:focus-visible{outline:2px solid var(--green);outline-off
 <main>
 <header>
   <div class="brand"><div class="brand-mark" aria-hidden="true"></div><div><h1>US30</h1><p class="brand-sub">Momentum Monitor</p></div></div>
-  <div class="quote"><div class="quote-label">Kontrakt YM · proxy US30</div><div id="quoteValue" class="quote-number">—</div><div id="quoteTime" class="quote-time">Oczekiwanie na notowanie</div></div>
+  <div class="quote"><div class="quote-label">Kontrakt YM · proxy US30</div><div id="quoteValue" class="quote-number">—</div><div id="quoteTime" class="quote-time">Oczekiwanie na notowanie</div><div id="marketMove" class="quote-time" data-tone="gray">Zmiana od 09:00 PL: —</div></div>
 </header>
 <div id="notice" class="notice" data-tone="gray" role="status" hidden></div>
 <section id="hero" class="card hero" data-tone="gray" aria-live="polite">
   <div class="hero-main">
-    <span class="overline">Kierunek informacyjny</span>
+    <span class="overline">Aktualny sygnał informacyjny</span>
     <div id="direction" class="hero-direction"><span id="directionArrow" class="arrow" aria-hidden="true"></span><span id="directionText">OCZEKIWANIE</span></div>
     <p id="directionHint" class="hero-hint">Oczekiwanie na zweryfikowaną ocenę.</p>
   </div>
@@ -126,7 +127,7 @@ a:focus-visible,summary:focus-visible{outline:2px solid var(--green);outline-off
 <section class="freshness" aria-label="Aktualność danych">
   <div><div class="fresh-label">Ostatnie sprawdzenie</div><div class="fresh-value" id="checkedAt">—</div></div>
   <div><div class="fresh-label">Ostatnia pełna analiza AI</div><div class="fresh-value" id="analysisAt">—</div></div>
-  <div><div class="fresh-label">Godziny analiz</div><div class="fresh-value">09:00–21:00 PL</div></div>
+  <div><div class="fresh-label">Godziny analiz</div><div class="fresh-value">Pn–pt 09:00–21:00 PL</div></div>
 </section>
 <section class="section" id="analysisSection" hidden>
   <h2>Ostatnia analiza informacyjna</h2>
@@ -186,15 +187,17 @@ function validFraction(v){return typeof v==='number'&&Number.isFinite(v)&&v>=0&&
 function makeView(data){
   const c=data?.directionalContext||null,run=data?.run||null,imp=data?.impulse||null,latest=data?.signals?.at(-1)||null,quote=data?.latestQuote||null;
   const hasContext=!!(c&&directionLabel[c.bias]&&verdicts[c.state]);
-  const effective=imp?.effectiveDirection||latest?.direction;
+  const effective=imp?.effectiveDirection;
   const suspended=!!imp?.suspended;
   const coverage=run?.informationCoverage||null;
-  const paused=run?.analysis==='OUTSIDE_ANALYSIS_WINDOW';
   const checked=validDate(run?.at),server=validDate(data?.serverTime);
+  const local=server===null?null:Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Warsaw',weekday:'short',hour:'2-digit',hourCycle:'h23'}).formatToParts(new Date(server)).map(x=>[x.type,x.value]));
+  const outside=local&&(['Sat','Sun'].includes(local.weekday)||Number(local.hour)<9||Number(local.hour)>=21);
+  const paused=run?.analysis==='OUTSIDE_ANALYSIS_WINDOW'||outside;
   // Existing dashboard freshness rule, not an analytical or trading threshold.
   const stale=checked!==null&&server!==null&&server-checked>45*60000;
   let status='Oczekiwanie',statusTone='gray',notice='',noticeTone='gray';
-  if(paused){status='Przerwa nocna';notice='Analizy są wstrzymane do 09:00. Widoczne informacje pochodzą z wcześniejszej oceny.'}
+  if(paused){status='Poza godzinami analiz';notice='Analizy są wstrzymane poza pn–pt 09:00–21:00 PL. Widoczne informacje pochodzą z wcześniejszej oceny.'}
   else if(run?.status==='ERROR'||data?.collector?.status==='FAILED'&&(!run||validDate(data.collector.captured_at)>=checked)){
     status='Błąd systemu';statusTone='red';notice='Błąd ostatniego wykonania. Nie traktuj zapisanej oceny jako aktualnej.';noticeTone='red';
   }else if(run?.status==='BUDGET_LIMIT'||run?.budgetDeferred){status='Ograniczenie budżetu';statusTone='red';notice='Nie wszystkie informacje zostały zweryfikowane z powodu limitu API.';noticeTone='red'}
@@ -204,12 +207,22 @@ function makeView(data){
   else if(run?.status==='PAUSED'){status='Analiza wstrzymana'}
   else if(run?.status==='OK'){status='Monitoring działa';statusTone='green'}
   else if(run){status='Sprawdzanie danych'}
+  const invalid=!run||paused||stale||run.status==='PAUSED'||statusTone==='red'||suspended;
+  const confirmed=hasContext&&!invalid&&['UP','DOWN'].includes(effective)&&c.confirmed_direction===effective;
+  const active=confirmed?effective:null;
   const verdict=hasContext?verdicts[c.state]:['Nieustalone','Brak aktualnego kontekstu kierunkowego.','gray'];
   const verdictNote=[verdict[1]];
   if(hasContext&&c.counterevidence&&['BACKGROUND_INTACT','BACKGROUND_UNCERTAIN','SUPPORTED'].includes(c.state))verdictNote.push('Istnieją przeciwne informacje, lecz nie rozstrzygają odwrócenia.');
   const q=quote&&Number(quote.price)>0&&Number.isFinite(Number(quote.price))?number.format(Number(quote.price)):'—';
-  let impulseValue=suspended?'WSTRZYMANY':effective==='UP'?'WZROSTOWY':effective==='DOWN'?'SPADKOWY':effective==='NEUTRAL'?'NEUTRALNY':latest?'NIEUSTALONY':'—';
+  const move=data?.marketMove;
+  const moveValid=move&&quote&&move.symbol===quote.symbol&&move.latestAt===quote.bar_end&&Number.isFinite(move.points)&&Number.isFinite(move.pct);
+  const moveDir=moveValid?(move.points>0?'UP':move.points<0?'DOWN':'NEUTRAL'):null;
+  const signed=n=>n>0?'+'+number.format(n):number.format(n);
+  const moveText=moveValid?'Od 09:00 PL: '+signed(move.points)+' pkt ('+(move.pct>0?'+':'')+percent.format(move.pct)+')':'Zmiana od 09:00 PL: —';
+  const conflict=hasContext&&['UP','DOWN'].includes(c.fundamental_direction)&&['UP','DOWN'].includes(moveDir)&&c.fundamental_direction!==moveDir;
+  let impulseValue=invalid?'WSTRZYMANY':active==='UP'?'WZROSTOWY':active==='DOWN'?'SPADKOWY':latest?'NIEUSTALONY':'—';
   let impulseNote=suspended?'Kontrola reakcji wstrzymała sygnał do nowej analizy.':reactionLabels[imp?.status]||(latest?'Ocena potwierdzonego impulsu jest odrębna od tła.':'Oczekiwanie na analizę.');
+  if(invalid)impulseNote='Brak aktualnego potwierdzenia — poprzednia ocena nie jest sygnałem.';
   if(suspended&&!notice){notice='Potwierdzony impuls jest wstrzymany przez kontrolę reakcji.';noticeTone='red'}
   const queueN=!paused&&coverage?nonnegative(run?.unreviewed):null,queueP=!paused&&coverage?nonnegative(run?.pending):null;
   const queueValue=queueN!==null&&queueP!==null?number.format(queueN+queueP):'—';
@@ -220,16 +233,19 @@ function makeView(data){
     run?.analysis==='NO_NEW_MATERIAL_INFORMATION'?'W ostatnim sprawdzeniu nie wykryto nowej materialnej, zweryfikowanej informacji.':
     run?.analysis==='MATERIALITY_SOL_RETRY_LIMIT'?'Wstrzymano ponowienia tej samej analizy po dwóch błędach.':'';
   return{
-    hasContext,direction:hasContext?directionLabel[c.bias]:'OCZEKIWANIE',directionTone:hasContext?tone(c.bias):'gray',
-    arrow:hasContext&&c.bias==='UP'?'↑':hasContext&&c.bias==='DOWN'?'↓':'',
-    hint:hasContext?'Ocena tła i bieżących informacji. Nie jest potwierdzeniem trendu ceny.':'Brak zgodnej z ostatnią analizą oceny kontekstowej.',
-    verdict:verdict[0],verdictNote:verdictNote.join(' '),verdictTone:verdict[2],
+    hasContext,direction:active?directionLabel[active]:invalid&&run?'WSTRZYMANY':hasContext?'BRAK SYGNAŁU':'OCZEKIWANIE',directionTone:tone(active),
+    arrow:active==='UP'?'↑':active==='DOWN'?'↓':'',
+    hint:active?'Potwierdzony bieżący impuls informacyjny. Nie jest gwarancją kierunku ceny.':invalid&&run?'Brak aktualnego potwierdzenia. Nie używaj zapisanej oceny jako bieżącego sygnału.':'Samo tło fundamentalne nie stanowi bieżącego sygnału.',
+    verdict:invalid?'Ocena nieaktualna':conflict&&!active?'Ruch przeciwny do tła':verdict[0],
+    verdictNote:(invalid?'Monitoring nie potwierdził aktualności oceny. ':'' )+(conflict?'Kontrakt YM od 09:00 porusza się przeciwnie do tła fundamentalnego. Sam ruch nie potwierdza odwrócenia. ':'' )+(!invalid?verdictNote.join(' '):''),
+    verdictTone:invalid||conflict?'red':verdict[2],
     fundamental:hasContext?(backgroundLabel[c.fundamental_direction]||'—'):'—',fundTone:hasContext?tone(c.fundamental_direction):'gray',
     daily:hasContext?(dayLabel[c.daily_mix]||'—'):'—',dailyTone:hasContext&&c.daily_mix==='UP_ONLY'?'green':hasContext&&c.daily_mix==='DOWN_ONLY'?'red':'gray',
     dailyNote:hasContext&&['UP_ONLY','DOWN_ONLY'].includes(c.daily_mix)&&c.daily_direction==='NO_DATA'?'Kierunkowe fakty bez rozstrzygającej przewagi':'Zweryfikowane wiadomości',
     risk:hasContext?(riskLabel[c.risk]||'—'):'—',riskTone:hasContext?riskTone(c.risk):'gray',
     unknown:hasContext&&validFraction(c.unknown_weight)?percent.format(c.unknown_weight):'—',
-    impulseValue,impulseTone:suspended?'red':tone(effective),impulseNote,
+    impulseValue,impulseTone:invalid?'gray':tone(active),impulseNote,
+    moveText,moveTone:tone(moveDir),
     quote:q,quoteTime:q==='—'?'Brak notowania':formatDate(quote.bar_end)+(quote.status==='OK'?' · '+quote.symbol+' · możliwe opóźnienie':' · status: '+(quote.status||'nieustalony')),
     status,statusTone,notice,noticeTone,coverageValue,coverageNote,queueValue,queueNote,materialityNote,
     checkedAt:formatDate(run?.at),analysisAt:formatDate(c?.analysis_at||latest?.analysisAsOf||latest?.asof),
@@ -240,7 +256,7 @@ function setText(id,value){$(id).textContent=value}
 function setTone(id,value){$(id).dataset.tone=value}
 function render(data){
   const v=makeView(data);
-  setText('quoteValue',v.quote);setText('quoteTime',v.quoteTime);
+  setText('quoteValue',v.quote);setText('quoteTime',v.quoteTime);setText('marketMove',v.moveText);setTone('marketMove',v.moveTone);
   setText('directionText',v.direction);setText('directionArrow',v.arrow);setText('directionHint',v.hint);setTone('hero',v.directionTone);
   setText('verdictValue',v.verdict);setText('verdictNote',v.verdictNote);setTone('verdict',v.verdictTone);
   setText('fundValue',v.fundamental);setTone('fundCard',v.fundTone);

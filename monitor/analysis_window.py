@@ -16,7 +16,8 @@ def is_open(at=None):
     at = at if at is not None else datetime.now(timezone.utc)
     if at.tzinfo is None or at.utcoffset() is None:
         raise ValueError("Analysis window requires a timezone-aware timestamp")
-    return START_HOUR <= at.astimezone(WARSAW).hour < END_HOUR
+    local = at.astimezone(WARSAW)
+    return local.weekday() < 5 and START_HOUR <= local.hour < END_HOUR
 
 
 def require_open(at=None):

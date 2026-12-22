@@ -17,17 +17,23 @@ class AnalysisWindowTests(unittest.TestCase):
         for hour, minute, expected in [(6,59,False),(7,0,True),(18,59,True),(19,0,False)]:
             self.assertEqual(w.is_open(self.utc(7,hour,minute)),expected)
 
+    def test_weekends_closed_in_warsaw(self):
+        for month,days,hour in [(12,(19,20),12),(7,(18,19),12)]:
+            for day in days:
+                self.assertFalse(w.is_open(datetime(2026,month,day,hour,tzinfo=timezone.utc)))
+        self.assertTrue(w.is_open(datetime(2026,12,21,8,tzinfo=timezone.utc)))
+
     def test_no_paid_openai_or_exa_when_closed(self):
         from monitor import api_monitor as m, exa_research as exa
-        night=self.utc(12,20)
-        db=Mock()
-        with patch.object(m,"now",return_value=night),patch.object(m.requests,"post") as post:
-            with self.assertRaises(w.WindowClosed):
-                m.api_request(db,m.LUNA,"classify","test",{},10)
-            post.assert_not_called();db.call.assert_not_called()
-        with patch.dict("os.environ",{"EXA_API_KEY":"synthetic"}),patch.object(exa.requests,"post") as post,patch.object(exa,"exa_usage") as usage:
-            self.assertEqual(exa.exa_search(db,{"event_key":"e"},night),[])
-            post.assert_not_called();usage.assert_not_called()
+        for closed in [self.utc(12,20),datetime(2026,12,19,12,tzinfo=timezone.utc),datetime(2026,12,20,12,tzinfo=timezone.utc)]:
+            db=Mock()
+            with patch.object(m,"now",return_value=closed),patch.object(m.requests,"post") as post:
+                with self.assertRaises(w.WindowClosed):
+                    m.api_request(db,m.LUNA,"classify","test",{},10)
+                post.assert_not_called();db.call.assert_not_called()
+            with patch.dict("os.environ",{"EXA_API_KEY":"synthetic"}),patch.object(exa.requests,"post") as post,patch.object(exa,"exa_usage") as usage:
+                self.assertEqual(exa.exa_search(db,{"event_key":"e"},closed),[])
+                post.assert_not_called();usage.assert_not_called()
 
     def test_reservation_crossing_cutoff_does_not_send_request(self):
         from monitor import api_monitor as m

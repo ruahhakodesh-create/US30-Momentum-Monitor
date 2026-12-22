@@ -1,7 +1,7 @@
 import unittest
 from monitor.api_monitor import digest, norm_title, event_key, fundamental_values, weights_for, validate_analysis, fund_delta
 
-from monitor import impulse
+from monitor import impulse, api_monitor as monitor
 
 class ApiMonitorTests(unittest.TestCase):
     def fund(self):
@@ -12,6 +12,29 @@ class ApiMonitorTests(unittest.TestCase):
                 "change_event_keys":["abc"],"assessments":[{"ticker":f"T{i:02}","fundamental":"DOWN","daily":"UP","combined":"UP",
                 "fundamental_impact":2,"daily_impact":3,"combined_impact":3,"impulse_event_key":"abc",
                 "fundamental_reason":"background","daily_reason":"verified event","combined_reason":"current outweighs background","event_keys":["abc"]} for i in range(30)]}
+    def test_incremental_fundamental_reuse(self):
+        fund=self.fund()
+        for row in fund["rows"]:row["sec_evidence"]={"raw":"full source data"}
+        old=self.result()
+        prev={"asof":"2026-12-22T09:00:00Z","evidence":{"methodology":monitor.VERSION,"fundamental_hash":"old","fundamental_day":"2026-12-22","assessments":old["assessments"],"fundamental_summary":old["fundamental_summary"]}}
+        baseline=monitor.reusable_fundamental(fund,prev,{})
+        self.assertEqual(baseline["hash"],"old")
+        self.assertEqual(baseline["at"],prev["asof"])
+        payload=monitor.fundamental_payload(fund,baseline)
+        self.assertEqual(len(payload["rows"]),30)
+        self.assertFalse(any("sec_evidence" in a for a in payload["rows"]))
+        self.assertEqual(payload["rows"][0]["weight"],round(1/30,8))
+        modified=self.result()
+        for a in modified["assessments"]:a.update(fundamental="UP",fundamental_impact=3,fundamental_reason="unjustified")
+        monitor.restore_fundamental(modified,baseline)
+        self.assertEqual(modified["assessments"][0]["fundamental"],"DOWN")
+        self.assertEqual(modified["assessments"][0]["daily"],"UP")
+        validate_analysis(modified,fund,[{"event_key":"abc"}])
+        self.assertIsNone(monitor.reusable_fundamental(fund,prev,{"T01":{"before":1,"after":2}}))
+        self.assertIn("sec_evidence",monitor.fundamental_payload(fund,None)["rows"][0])
+        prev["evidence"]["assessments"].pop()
+        self.assertIsNone(monitor.reusable_fundamental(fund,prev,{}))
+
     def test_title_dedup(self):
         self.assertEqual(norm_title("Fed cuts rates - Reuters","Reuters"),norm_title("FED CUTS RATES!","AP"))
         self.assertEqual(event_key({"id":"1","payload":{"title":"Same headline - Reuters","publisher":"Reuters"}}),
