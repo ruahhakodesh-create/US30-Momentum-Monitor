@@ -6,7 +6,7 @@ from pathlib import Path
 import requests
 from .common import DB, now, stamp, clean, NY
 from .market import read_feed, news_url, collect_events, HEALTHY_SOURCE_STATES, lead_contracts, summarize_bars
-from . import sources, bls, macro_watch, materiality, exa_research, impulse, information_coverage, analysis_window, directional_context
+from . import sources, bls, macro_watch, materiality, exa_research, impulse, information_coverage, analysis_window, directional_context, analysis_references
 
 LUNA="gpt-6-luna"
 SOL="gpt-6.2-sol"
@@ -782,9 +782,12 @@ def analyze(db,fund,roster,events,new_keys,prev,health,delta,fp,coverage=None,ga
     # The per-company policy already contains measured channel availability.
     # Avoid duplicating contradictory raw channel status names in Sol's input.
     model_health={k:v for k,v in health.items() if not k.startswith(information_coverage.CHANNELS)} if info else health
+    refs=analysis_references.AnalysisReferences(events,info)
+    p+="\nWAŻNE: jedynymi identyfikatorami zweryfikowanych faktów w tym zadaniu są krótkie V0, V1 itd. z verified_events.event_key. W event_keys, impulse_event_key i change_event_keys używaj dokładnie tych identyfikatorów; żadnych skrótów z poprzednich zadań, E/B, tickerów, opisów ani nowych identyfikatorów. Otwarta lista U0, U1 itd. z coverage.company_information.unresolved służy wyłącznie blocking_event_keys: to NIE są dowody. Brak dowodu = pusta lista i, dla impulsu bez potwierdzenia, null, nie wymyślaj identyfikatora. Przed odpowiedzią sprawdź każde odwołanie względem bieżących list. W opisach używaj nazw wydarzeń, nie numerów identyfikatorów. materiality_context zawiera zweryfikowane odwołania w bieżącym katalogu, nie gotową ocenę."
     result,_=api_request(db,SOL,"analysis",p,{"asof":stamp(),"ny_time":now().astimezone(NY).isoformat(),
-      "fundamentals":compact_fund_for_ai(fund),"roster_verification":roster,"verified_events":events,"new_keys":new_keys,
-      "fundamental_delta":delta,"previous_state":prior,"feed_health":model_health,"coverage":model_coverage,"materiality_context":gate_context or {}},10000)
+      "fundamentals":compact_fund_for_ai(fund),"roster_verification":roster,"verified_events":refs.events(events),"new_keys":refs.new_keys(new_keys),
+      "fundamental_delta":delta,"previous_state":refs.prior(prior),"feed_health":model_health,"coverage":refs.coverage(model_coverage),"materiality_context":refs.gate(gate_context)},10000)
+    result=refs.decode(result)
     corrections=information_coverage.reconcile(result,info,events) if info else []
     aa,w,weighted_impact=validate_analysis(result,fund,events)
     if corrections:

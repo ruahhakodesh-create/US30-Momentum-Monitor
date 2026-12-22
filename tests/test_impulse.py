@@ -120,7 +120,7 @@ class ImpulseTests(unittest.TestCase):
     def test_analysis_stores_no_data_when_proposed_direction_fails_guard(self):
         tickers=[f"T{i:02}" for i in range(30)]
         fund={"roster":tickers,"rows":[{"ticker":x,"weight":1/30} for x in tickers],"day":"2026-12-21","weight_date":"2026-12-18"}
-        result={"assessments":[assessment(x) for x in tickers],"direction":"DOWN","risk":"LOW","strength":"STRONG","headline":"test","reason":"test","fundamental_summary":"test","daily_summary":"test","invalidation":"test","change_event_keys":["e"]}
+        result={"assessments":[assessment(x,key="V0") for x in tickers],"direction":"DOWN","risk":"LOW","strength":"STRONG","headline":"test","reason":"test","fundamental_summary":"test","daily_summary":"test","invalidation":"test","change_event_keys":["V0"]}
         db=Mock();written=[]
         db.upsert.side_effect=lambda table,rows,**kw:written.extend(rows)
         db.get.side_effect=lambda table,params:[{"id":written[-1]["id"],"direction":written[-1]["direction"]}]
