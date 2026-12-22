@@ -123,6 +123,9 @@ def api_request(db,model,stage,instructions,data,max_output,search_calls=0):
     input_bound=len(json.dumps(body,ensure_ascii=False).encode())+4000+search_calls*25000
     count_method="byte_bound"
     if model==SOL and stage=="analysis" and not search_calls:
+        # The deployed count endpoint requires typed input messages rather
+        # than the string shorthand. Use identical input in both requests.
+        body["input"]=[{"role":"user","content":[{"type":"input_text","text":body["input"]}]}]
         count=count_analysis_input(body)
         if count is not None:
             input_bound=count;count_method="provider_exact"
