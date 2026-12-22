@@ -1,0 +1,49 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const html=fs.readFileSync(require('node:path').join(__dirname,'../dashboard/index.html'),'utf8');
+assert(!/<svg\b|<canvas\b|id="chart"|makeTimeScale\(/.test(html),'Charts must be removed');
+const script=html.split('<script>')[1].split('</script>')[0].split('let loading=false;')[0];
+const elements=new Map();
+const node=()=>({dataset:{},hidden:false,textContent:'',children:[],replaceChildren(){this.children=[]},append(a){this.children.push(a)}});
+const document={getElementById(id){if(!elements.has(id))elements.set(id,node());return elements.get(id)},createElement(){return node()}};
+const ctx=vm.createContext({document,URL,Intl,Date,JSON,Number,console});
+vm.runInContext(script+'\nthis.view=makeView;this.render=render;',ctx);
+const now='2026-12-22T09:00:00Z', last='2026-12-21T19:04:00Z';
+const data={
+  serverTime:now,
+  directionalContext:{analysis_id:'a',analysis_at:last,bias:'UP',state:'BACKGROUND_INTACT',fundamental_direction:'UP',daily_mix:'MIXED',risk:'HIGH',unknown_weight:.18606879,counterevidence:true},
+  signals:[{id:'a',asof:last,direction:'NO_DATA',headline:'Zweryfikowana informacja',reason:'Uzasadnienie',sources:['https://example.com/fact','javascript:alert(1)']}],
+  impulse:{effectiveDirection:'NO_DATA',status:'NO_DIRECTION',suspended:false},
+  run:{at:'2026-12-22T08:47:00Z',status:'BACKLOG',analysis:'NO_NEW_MATERIAL_INFORMATION',unreviewed:257,pending:154,informationCoverage:{covered_count:30,source_gap_tickers:[]}},
+  latestQuote:{price:'50344.0',bar_end:'2026-12-22T08:40:00Z',symbol:'YMH27.CBT',status:'OK'},
+  macro:{upcoming:[{event:'GDP',scheduled_at:'2026-12-23T13:30:00Z',source:'https://example.com/schedule'}]}
+};
+let v=ctx.view(data);
+assert.equal(v.direction,'WZROSTOWY');assert.equal(v.directionTone,'green');
+assert.equal(v.verdict,'Brak potwierdzonego odwrócenia');
+assert.equal(v.risk,'WYSOKIE');assert.equal(v.riskTone,'red');
+assert.equal(v.daily,'MIESZANE');assert.equal(v.dailyTone,'gray');
+assert.match(v.unknown,/18,61/);assert.equal(v.impulseValue,'NIEUSTALONY');
+assert.equal(v.coverageValue,'30/30');assert.equal(v.queueValue,'411');
+assert.match(v.analysisAt,/21\.12/);assert.match(v.checkedAt,/22\.12/);
+ctx.render(data);
+assert.equal(elements.get('directionText').textContent,'WZROSTOWY');
+assert.equal(elements.get('hero').dataset.tone,'green');
+assert.equal(elements.get('sources').children.length,1);
+assert.equal(elements.get('notice').hidden,true);
+v=ctx.view({...data,directionalContext:{...data.directionalContext,bias:'NEUTRAL',state:'REVERSAL_RISK'}});
+assert.equal(v.verdictTone,'red');assert.equal(v.directionTone,'gray');assert.equal(v.verdict,'Możliwe odwrócenie');
+v=ctx.view({...data,directionalContext:{...data.directionalContext,bias:'DOWN',state:'OPPOSITE_EVIDENCE'},impulse:{effectiveDirection:'NO_DATA',suspended:true}});
+assert.equal(v.direction,'SPADKOWY');assert.equal(v.directionTone,'red');assert.equal(v.impulseValue,'WSTRZYMANY');
+v=ctx.view({...data,run:{...data.run,status:'PAUSED',analysis:'OUTSIDE_ANALYSIS_WINDOW',informationCoverage:null}});
+assert.equal(v.status,'Przerwa nocna');assert.equal(v.queueValue,'—');assert.match(v.notice,/wstrzymane/);
+v=ctx.view({...data,run:{...data.run,status:'BUDGET_LIMIT'}});
+assert.equal(v.statusTone,'red');assert.match(v.notice,/limitu API/);
+v=ctx.view({...data,run:{...data.run,at:'2026-12-22T07:00:00Z'}});
+assert.equal(v.status,'Brak świeżego sprawdzenia');
+v=ctx.view({...data,directionalContext:null});
+assert.equal(v.direction,'OCZEKIWANIE');assert.equal(v.unknown,'—');assert.equal(v.risk,'—');
+v=ctx.view({});
+assert.equal(v.quote,'—');assert.equal(v.queueValue,'—');assert.equal(v.analysisAt,'—');
+console.log('PASS clear two-horizon dashboard, actual risk, empty data, reversal warning, paused/stale/budget/live states, safe sources');
