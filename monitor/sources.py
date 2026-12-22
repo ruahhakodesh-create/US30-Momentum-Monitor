@@ -61,7 +61,24 @@ PRIMARY_FEEDS={
 "official_eia_energy":"https://www.eia.gov/rss/todayinenergy.xml",
 "official_ecb":"https://www.ecb.europa.eu/rss/press.html",
 }
-OFFICIAL_LISTINGS={"official_treasury_news":"https://home.treasury.gov/news/press-releases"}
+OFFICIAL_LISTINGS={
+"official_treasury_news":"https://home.treasury.gov/news/press-releases",
+"official_white_house_actions":"https://www.whitehouse.gov/presidential-actions/",
+"official_house_china":"https://chinaselectcommittee.house.gov/media/press-releases",
+}
+TRADE_POLICY_FEEDS={"official_white_house_actions","official_house_china"}
+def priority_trade_policy(row):
+    """Prioritize official decision documents, not predicted direction.
+    The original release must still be fetched and verified before inference.
+    """
+    p=row.get("payload") or {}
+    feed=p.get("feed");title=str(p.get("title") or "")
+    if feed not in TRADE_POLICY_FEEDS or p.get("source_type")!="OFFICIAL":return False
+    if not https_url(p.get("url")) or not same_host(p["url"],OFFICIAL_LISTINGS[feed]):return False
+    if re.search(r"\badjusting imports\b",title,re.I):return True
+    topic=re.search(r"\b(tariffs?|dut(?:y|ies)|export controls?|import restrictions?|trade restrictions?|sanctions|export restrictions?)\b",title,re.I)
+    action=re.search(r"\b(pass(?:es|ed)|approv(?:es|ed)|impos(?:es|ed|ing)|sign(?:s|ed)|adopt(?:s|ed)|announc(?:es|ed|ing)|order(?:s|ed)|proclamation)\b",title,re.I)
+    return bool(topic and action and not re.search(r"\b(floor remarks|hearing notice|opening statement|media package)\b",title,re.I))
 BLS_CAL="https://www.bls.gov/schedule/news_release/bls.ics"
 BEA_CAL="https://www.bea.gov/news/schedule"
 FMP_BASE="https://financialmodelingprep.com/stable/"
@@ -151,7 +168,7 @@ def extract_listing(name,url,html,at,theme):
         link=urljoin(url,a["href"])
         if not 22<=len(title)<=300 or not https_url(link) or not same_host(link,url) or link==url:continue
         path=urlsplit(link).path
-        if not re.search(r"news|press|release|story|stories|article|media",path,re.I) or path.lower().endswith((".pdf",".zip",".xlsx")):continue
+        if not re.search(r"news|press|release|story|stories|article|media|presidential-actions",path,re.I) or path.lower().endswith((".pdf",".zip",".xlsx")):continue
         pub=None
         for parent in list(a.parents)[:5]:
             if parent.name in ("main","body","html","nav","[document]"):break
@@ -485,7 +502,13 @@ def official_direct_evidence(row):
         if len(text)<250:return []
         # Preserve the beginning and high-information paragraphs.
         ranked=[x for x in paragraphs if re.search(r"\d|guidance|outlook|forecast|expect|earnings|rate|policy|announc|revenue",x,re.I)]
-        excerpt=(text[:4500]+"\n"+"\n".join(ranked[:10]))[:10000]
+        if priority_trade_policy(row):
+            # Preserve operative provisions and exceptions as well as the
+            # preamble; the applicable rate/date is often near the end.
+            operative=[x for x in paragraphs if re.search(r"effective|ad valorem|shall be|shall apply|except|exempt|entry into force|effective date|applicable rate|export control",x,re.I)]
+            excerpt=text if len(text)<=10000 else (text[:2500]+"\n"+"\n".join(operative))[:10000]
+        else:
+            excerpt=(text[:4500]+"\n"+"\n".join(ranked[:10]))[:10000]
         pub=p.get("publication_time")
         precision=p.get("publication_precision")
         if not pub or precision not in ("DATE","TIMESTAMP"):return []

@@ -1,7 +1,7 @@
 name: US30 API code tests
 on:
   push:
-    branches: [main, impact-reaction-v2, budget-policy-v3, multi-channel-coverage, warsaw-analysis-window, two-horizon-context, dashboard-panel-v1, analysis-reference-fix, api-token-budget-fix, signal-and-cost-fix]
+    branches: [main, impact-reaction-v2, budget-policy-v3, multi-channel-coverage, warsaw-analysis-window, two-horizon-context, dashboard-panel-v1, analysis-reference-fix, api-token-budget-fix, signal-and-cost-fix, official-policy-priority]
     paths:
       - 'monitor/**'
       - 'tests/**'

@@ -28,6 +28,21 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(len(rows),1)
         self.assertEqual(rows[0]["payload"]["publication_time"],"2026-12-20")
         self.assertEqual(meta["status"],"OK")
+    def test_official_trade_policy_prioritizes_decision_not_headline_opinion(self):
+        at=self.at
+        page="https://www.whitehouse.gov/presidential-actions/"
+        html='<article><h2><a href="/presidential-actions/2026/12/adjusting-imports-of-anthracite-coal-into-the-united-states/">ADJUSTING IMPORTS OF ANTHRACITE COAL INTO THE UNITED STATES</a></h2><time datetime="2026-12-20">December 20, 2026</time></article>'
+        rows,meta=sources.extract_listing("official_white_house_actions",page,html,at,"official_white_house_actions")
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0]["payload"]["publication_precision"],"DATE")
+        self.assertTrue(sources.priority_trade_policy(rows[0]))
+        for source,url,title,expected in [
+            ("OFFICIAL","https://chinaselectcommittee.house.gov/media/press-releases/house-passes-export-control-legislation","House Passes Export Control Legislation",True),
+            ("OFFICIAL","https://chinaselectcommittee.house.gov/media/press-releases/floor-remarks","Chairman’s Floor Remarks on Export Control Legislation",False),
+            ("DISCOVERY_VERIFY_ORIGINAL","https://chinaselectcommittee.house.gov/media/press-releases/house-passes-export-control-legislation","House Passes Export Control Legislation",False),
+            ("OFFICIAL","https://unrelated.example/media/press-releases/bill","House Passes Export Control Legislation",False)]:
+            row={"payload":{"feed":"official_house_china","source_type":source,"url":url,"title":title}}
+            self.assertEqual(sources.priority_trade_policy(row),expected)
     def test_calendar_no_lookahead(self):
         row={"country":"US","event":"GDP QoQ","date":"2026-12-21 13:30:00","impact":"High","unit":"%","previous":1,"estimate":2,"actual":None}
         first=sources.merge_calendar({},[row],self.at)
