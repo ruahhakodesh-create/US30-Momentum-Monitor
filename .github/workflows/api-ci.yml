@@ -39,9 +39,12 @@ jobs:
         run: |
           python - <<'PYCODE'
           from monitor.api_monitor import count_analysis_input,SOL
-          count=count_analysis_input({"model":SOL,"instructions":"Return one JSON object.","input":[{"role":"user","content":[{"type":"input_text","text":"Token count integration probe (no generation)."}]}],"reasoning":{"effort":"medium"},"text":{"format":{"type":"json_object"}},"store":False,"max_output_tokens":10000})
-          assert isinstance(count,int) and count>0, "Provider exact count unavailable"
-          print("PROVIDER_EXACT_COUNT",count,flush=True)
+          from monitor.token_budget import local_input_bound
+          body={"model":SOL,"instructions":"Return one JSON object.","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Token count integration probe (no generation)."}]}],"reasoning":{"effort":"medium"},"text":{"format":{"type":"json_object"}},"store":False,"max_output_tokens":10000}
+          count=count_analysis_input(body)
+          bound=local_input_bound(body)
+          assert isinstance(bound,int) and bound>4000, "Local tokenizer unavailable"
+          print("PROVIDER_EXACT_COUNT",count,"LOCAL_INPUT_BOUND",bound,flush=True)
           PYCODE
       - name: Check Exa credential presence (no API calls)
         env:

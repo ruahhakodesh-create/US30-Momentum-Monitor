@@ -6,7 +6,7 @@ from pathlib import Path
 import requests
 from .common import DB, now, stamp, clean, NY
 from .market import read_feed, news_url, collect_events, HEALTHY_SOURCE_STATES, lead_contracts, summarize_bars
-from . import sources, bls, macro_watch, materiality, exa_research, impulse, information_coverage, analysis_window, directional_context, analysis_references, api_billing
+from . import sources, bls, macro_watch, materiality, exa_research, impulse, information_coverage, analysis_window, directional_context, analysis_references, api_billing, token_budget
 
 LUNA="gpt-6-luna"
 SOL="gpt-6.2-sol"
@@ -125,11 +125,22 @@ def api_request(db,model,stage,instructions,data,max_output,search_calls=0):
     if model==SOL and stage=="analysis" and not search_calls:
         # The deployed count endpoint requires typed input messages rather
         # than the string shorthand. Use identical input in both requests.
-        body["input"]=[{"role":"user","content":[{"type":"input_text","text":body["input"]}]}]
+        body["input"]=[{"type":"message","role":"user","content":[{"type":"input_text","text":body["input"]}]}]
         count=count_analysis_input(body)
         if count is not None:
             input_bound=count;count_method="provider_exact"
-        else:count_method="byte_bound_fallback"
+        else:
+            count_method="byte_bound_fallback"
+            # A local estimate is only eligible while previous actual usage
+            # has never exceeded its bound. If control is unavailable, keep
+            # the conservative byte estimate instead.
+            try:
+                guarded=bool((control(db,"token_budget_guard") or {}).get("local_disabled"))
+                local=token_budget.local_input_bound(body) if not guarded else None
+                if local is not None and 0<local<input_bound:
+                    input_bound=local;count_method="local_o200k_with_buffer"
+            except Exception:
+                pass
     reserve=api_billing.reserve(model,input_bound,max_output,search_calls)
     if search_calls:
         # Preserve joint reservation until the first search settles.
@@ -184,6 +195,11 @@ def api_request(db,model,stage,instructions,data,max_output,search_calls=0):
     if not re.fullmatch(r"[a-zA-Z0-9_]{1,100}",reason):reason="unknown"
     record("COMPLETED" if answer.get("status")=="completed" else "INCOMPLETE",
            {**usage,**billing,"search_calls":searches,"incomplete_reason":reason if answer.get("status")!="completed" else None},cost)
+    if count_method=="local_o200k_with_buffer" and api_billing.is_count(usage.get("input_tokens")) and usage["input_tokens"]>input_bound:
+        # Actual provider usage is authoritative. Disable local estimates for
+        # later calls rather than use an underestimated budget repeatedly.
+        set_control(db,"token_budget_guard",{"local_disabled":True,"estimated_input_tokens":input_bound,"actual_input_tokens":usage["input_tokens"],"at":stamp()})
+        print("TOKEN_BUDGET_LOCAL_DISABLED",flush=True)
     if answer.get("status")!="completed":raise RuntimeError("Incomplete model response "+stage+" "+reason)
     chunks=[]; sources=set()
     for x in outputs:

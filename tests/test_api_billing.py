@@ -73,4 +73,24 @@ class BillingIntegrationTests(unittest.TestCase):
         self.assertEqual(post.call_count,1)
         self.assertGreater(db.call.call_args.kwargs['json']['p_reserve'],.35)
 
+    def test_local_count_bound_uses_conservative_verified_estimate(self):
+        from monitor import api_monitor as m
+        from unittest.mock import patch, Mock
+        res=Mock(ok=False,status_code=400);res.json.return_value={"error":{"param":"input"}}
+        db=Mock();db.call.return_value=None;db.get.return_value=[]
+        with patch.object(m.analysis_window,'is_open',return_value=True),patch.dict('os.environ',{'OPENAI_API_KEY':'synthetic'}),patch.object(m.requests,'post',return_value=res),patch.object(m,'MACRO_RESERVE',0),patch.object(m.token_budget,'local_input_bound',return_value=93569):
+            with self.assertRaisesRegex(RuntimeError,'API budget exhausted'):m.api_request(db,SOL,'analysis','test',{'large':'x'*300000},10000)
+        self.assertEqual(db.call.call_args.kwargs['json']['p_reserve'],b.reserve(SOL,93569,10000))
+
+    def test_guard_disables_local_estimate_after_underestimate(self):
+        from monitor import api_monitor as m
+        from unittest.mock import patch, Mock
+        res=Mock(ok=False,status_code=400);res.json.return_value={"error":{"param":"input"}}
+        gen=Mock(ok=True);gen.json.return_value={'status':'completed','usage':{'input_tokens':95000,'output_tokens':10},'output':[{'type':'message','content':[{'type':'output_text','text':'{"ok":true}'}]}]}
+        db=Mock();db.call.return_value='res-1';db.get.return_value=[]
+        with patch.object(m.analysis_window,'is_open',return_value=True),patch.dict('os.environ',{'OPENAI_API_KEY':'synthetic'}),patch.object(m.requests,'post',side_effect=[res,gen]),patch.object(m,'MACRO_RESERVE',0),patch.object(m.token_budget,'local_input_bound',return_value=93569),patch.object(m,'set_control') as save:
+            m.api_request(db,SOL,'analysis','test',{'large':'x'*300000},10000)
+        self.assertTrue(save.call_args.args[2]['local_disabled'])
+        self.assertEqual(save.call_args.args[2]['actual_input_tokens'],95000)
+
 if __name__=='__main__':unittest.main()
