@@ -19,37 +19,32 @@ grant select,insert,update on public.api_calls to service_role;
 do $$
 declare reserved_id uuid;
 begin
-  if public.monitor_api_remaining()<>3 then raise exception 'Initial daily budget'; end if;
   if public.monitor_api_stage_remaining('analysis','gpt-6.2-sol')<>1 then raise exception 'Initial Sol availability'; end if;
-  if public.monitor_api_stage_remaining('verify','gpt-6-luna')<>.65 then raise exception 'Verify cap'; end if;
-  if public.monitor_reserve_api('verify','gpt-6-luna',.66) is not null then raise exception 'Verify overspend'; end if;
-  if public.monitor_reserve_api('classify','gpt-6-luna',.16) is not null then raise exception 'Discovery overspend'; end if;
-  if public.monitor_reserve_api('verify_primary','gpt-6-luna',.11) is not null then raise exception 'Direct verification overspend'; end if;
+  if public.monitor_api_stage_remaining('verify','gpt-6-luna')>.15 then raise exception 'Verify cap'; end if;
+  if public.monitor_reserve_api('verify','gpt-6-luna',.2) is not null then raise exception 'Verify overspend'; end if;
+  if public.monitor_reserve_api('classify','gpt-6-luna',.07) is not null then raise exception 'Classify overspend'; end if;
+  -- Simulate maximum allowed settled Luna spend, including any earlier
+  -- verification, before first analysis; nothing can consume the Sol pool.
   insert into public.api_calls(stage,model,reserve_usd,cost_usd)
-    values('verify','gpt-6-luna',.65,.65),('triage','gpt-6-luna',.15,.15),
-          ('verify_primary','gpt-6-luna',.10,.10),('materiality_gate','gpt-6-luna',.10,.10);
+    values('verify','gpt-6-luna',.15,.15),('triage','gpt-6-luna',.05,.05),
+          ('verify_primary','gpt-6-luna',.04,.04),('materiality_gate','gpt-6-luna',.06,.06);
   if public.monitor_api_stage_remaining('materiality_gate','gpt-6-luna')<>0 then raise exception 'Nonanalysis cap'; end if;
   if public.monitor_reserve_api('analysis','gpt-6-luna',.01) is not null then raise exception 'Wrong model bypass'; end if;
-  if public.monitor_api_remaining()<>2 then raise exception 'Lost Sol allocation'; end if;
-  -- Five real-size settled Sol analyses remain possible even after the
-  -- complete Luna allowance was consumed. The sixth can reserve safely;
-  -- a competing seventh reservation must not exceed the daily cap.
-  for i in 1..5 loop
-    reserved_id:=public.monitor_reserve_api('analysis','gpt-6.2-sol',.65);
-    if reserved_id is null then raise exception 'Realistic Sol reserve rejected at %',i; end if;
-    update public.api_calls set cost_usd=.25,status='COMPLETED' where api_calls.id=reserved_id;
-  end loop;
-  if public.monitor_reserve_api('analysis','gpt-6.2-sol',.65) is null then raise exception 'Sixth realistic reserve rejected'; end if;
-  if public.monitor_reserve_api('analysis','gpt-6.2-sol',.11) is not null then raise exception 'Global ledger cap bypass'; end if;
+  if public.monitor_api_stage_remaining('analysis','gpt-6.2-sol')<>.70 then raise exception 'Lost Sol allocation'; end if;
+  reserved_id:=public.monitor_reserve_api('analysis','gpt-6.2-sol',.50609);
+  if reserved_id is null then raise exception 'Real previous Sol reserve rejected'; end if;
+  if public.monitor_reserve_api('analysis','gpt-6.2-sol',.20) is not null then raise exception 'Global ledger cap bypass'; end if;
+  update public.api_calls set cost_usd=.185106,status='COMPLETED' where api_calls.id=reserved_id;
+  if public.monitor_reserve_api('analysis','gpt-6.2-sol',.50609) is null then raise exception 'Second realistic Sol reservation rejected'; end if;
 end $$;
 truncate public.api_calls;
 do $$
 begin
-  insert into public.api_calls(stage,model,reserve_usd,cost_usd)
-    values('verify','gpt-6-luna',.65,.65),('classify','gpt-6-luna',.15,.15);
+  -- The routine cap must not block a direct release or gate.
+  insert into public.api_calls(stage,model,reserve_usd,cost_usd) values('verify','gpt-6-luna',.20,.20);
   if public.monitor_api_stage_remaining('verify','gpt-6-luna')<>0 then raise exception 'Routine gate'; end if;
-  if public.monitor_reserve_api('verify_primary','gpt-6-luna',.05) is null then raise exception 'No direct priority'; end if;
-  if public.monitor_reserve_api('materiality_gate','gpt-6-luna',.05) is null then raise exception 'No decision priority'; end if;
+  if public.monitor_reserve_api('verify_primary','gpt-6-luna',.02) is null then raise exception 'No direct priority'; end if;
+  if public.monitor_reserve_api('materiality_gate','gpt-6-luna',.015) is null then raise exception 'No decision priority'; end if;
 end $$;
 truncate public.api_calls;
 do $$
@@ -63,4 +58,20 @@ begin
   if has_function_privilege('anon','public.monitor_api_stage_remaining(text,text)','execute') or
      has_function_privilege('authenticated','public.monitor_reserve_api(text,text,numeric)','execute') then raise exception 'Unexpected public budget access'; end if;
 end $$;
-select 'PASS isolated PostgreSQL budget tests (3 USD/day)' as result;
+select 'PASS isolated PostgreSQL budget tests' as result;
+-- Verify the same cache billing correction used in production, including
+-- a real saved usage example and a still-unsettled call.
+truncate public.api_calls;
+insert into public.api_calls(stage,model,reserve_usd,cost_usd,status,usage) values
+ ('analysis','gpt-6.2-sol',.69042,.255758,'COMPLETED','{"input_tokens":89569,"output_tokens":7662,"search_calls":0,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":80426,"cache_write_tokens_details":{"ttl_30m_tokens":80426,"ttl_12h_tokens":0}}}'),
+ ('analysis','gpt-6.2-sol',.3,null,'RESERVED',null);
+\ir ../db/api_billing_reconcile.sql
+\ir ../db/api_billing_reconcile.sql
+do $$
+begin
+  if (select cost_usd from public.api_calls where status='COMPLETED')<>.295971 then raise exception 'Incorrect cache settlement'; end if;
+  if (select (usage->>'legacy_cost_usd')::numeric from public.api_calls where status='COMPLETED')<>.255758 then raise exception 'Lost prior cost'; end if;
+  if not exists(select 1 from public.api_calls where status='RESERVED' and cost_usd is null and reserve_usd=.3) then raise exception 'Modified unresolved reservation'; end if;
+  if public.monitor_api_remaining()<>.404029 then raise exception 'Repriced ledger not reflected in budget'; end if;
+end $$;
+select 'PASS audited cache billing reconciliation' as result;

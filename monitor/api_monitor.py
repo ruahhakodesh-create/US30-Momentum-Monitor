@@ -6,11 +6,10 @@ from pathlib import Path
 import requests
 from .common import DB, now, stamp, clean, NY
 from .market import read_feed, news_url, collect_events, HEALTHY_SOURCE_STATES, lead_contracts, summarize_bars
-from . import sources, bls, macro_watch, materiality, exa_research, impulse, information_coverage, analysis_window, directional_context, analysis_references
+from . import sources, bls, macro_watch, materiality, exa_research, impulse, information_coverage, analysis_window, directional_context, analysis_references, api_billing
 
 LUNA="gpt-6-luna"
 SOL="gpt-6.2-sol"
-MODEL_RATES={LUNA:(0.1,0.5),SOL:(2,10)}
 VERSION=impulse.VERSION
 # Process-local policy; the database RPC still enforces the real hard caps.
 MACRO_RESERVE=0.0
@@ -77,11 +76,28 @@ def stage_remaining(db,stage,model=LUNA):
     # The DB enforces both global caps and the independent stage allowance.
     return float(db.call("POST","rpc/monitor_api_stage_remaining",json={"p_stage":stage,"p_model":model}))
 
+def count_analysis_input(body):
+    """Free provider count of the exact tool-free analysis input, not inference.
+    Unsupported endpoint, malformed counts or transients retain the safe bound.
+    """
+    # Same input, instructions, model and response format as generation.
+    # The count endpoint does not accept store or max_output_tokens.
+    payload={k:body[k] for k in ("model","input","instructions","reasoning","text") if k in body}
+    try:
+        r=requests.post("https://api.openai.com/v1/responses/input_tokens",
+            headers={"Authorization":"Bearer "+os.environ["OPENAI_API_KEY"]},json=payload,timeout=30)
+        if r.ok:
+            data=r.json()
+            count=data.get("input_tokens") if isinstance(data,dict) else None
+            if api_billing.is_count(count) and count>0 and data.get("object")=="response.input_tokens":return count
+    except (requests.RequestException,ValueError):
+        pass
+    return None
+
 def api_request(db,model,stage,instructions,data,max_output,search_calls=0):
     # Also guard every paid subcall, including formatting, when a cycle crosses 21:00.
     analysis_window.require_open(now())
     # Reserve conservatively before every paid call. Ambiguous failures retain reservation.
-    ip,op=MODEL_RATES[model]
     body={"model":model,"store":False,"instructions":instructions,
           "input":"Zwróć jeden obiekt JSON zgodny z instrukcją. Poniżej dane wejściowe w formacie JSON:\n"+json.dumps(data,ensure_ascii=False,separators=(",",":")),
           "max_output_tokens":max_output,
@@ -94,17 +110,23 @@ def api_request(db,model,stage,instructions,data,max_output,search_calls=0):
         body.update({"tools":[{"type":"web_search","search_context_size":"low"}],
                      "tool_choice":"required","max_tool_calls":search_calls,
                      "include":["web_search_call.action.sources"]})
-    # Token count approximation uses a conservative byte bound; search reserve is an estimate,
-    # not a provider-enforced billing cap. Charge failed/unknown calls at reserved amount.
+    # The costly, tool-free full analysis can use the provider's exact input
+    # count. Search content is dynamic; keep the existing conservative bound
+    # and reserve for formatting separately. No expected cache discounts.
     input_bound=len(json.dumps(body,ensure_ascii=False).encode())+4000+search_calls*25000
-    reserve=round(input_bound*ip/1e6+max_output*op/1e6+search_calls*.01+.005,5)
+    count_method="byte_bound"
+    if model==SOL and stage=="analysis" and not search_calls:
+        count=count_analysis_input(body)
+        if count is not None:
+            input_bound=count;count_method="provider_exact"
+        else:count_method="byte_bound_fallback"
+    reserve=api_billing.reserve(model,input_bound,max_output,search_calls)
     if search_calls:
-        # Keep room for the mandatory JSON extraction before paying for search.
-        # The collector lock serializes the calls; the first cost settlement
-        # releases this allowance and extraction obtains its own reservation.
-        # A failed/unknown search conservatively retains the joint reserve.
+        # Preserve joint reservation until the first search settles.
         format_input=input_bound-search_calls*25000+8*max_output+12000
-        reserve=round(reserve+format_input*MODEL_RATES[LUNA][0]/1e6+max(5000,max_output)*MODEL_RATES[LUNA][1]/1e6+.005,5)
+        reserve=round(reserve+api_billing.reserve(LUNA,format_input,max(5000,max_output)),5)
+    if stage=="analysis":
+        print("ANALYSIS_BUDGET",count_method,"input_tokens",input_bound,"reserve_usd",reserve,flush=True)
     if reserve>1:raise RuntimeError("API request exceeds per-call budget")
     protected=protected_budget(model,MACRO_RESERVE,MACRO_PRIORITY)
     if protected and float(db.rpc("monitor_api_remaining")) < protected+reserve:
@@ -146,11 +168,12 @@ def api_request(db,model,stage,instructions,data,max_output,search_calls=0):
     usage=answer.get("usage") or {}
     outputs=answer.get("output") or []
     searches=sum(x.get("type")=="web_search_call" for x in outputs)
-    cost=(usage.get("input_tokens",0)*ip+usage.get("output_tokens",0)*op)/1e6+searches*.01
+    cost=api_billing.settled_cost(model,usage,searches)
+    billing={"billing_method":api_billing.METHOD,"input_count_method":count_method,"reserved_input_tokens":input_bound}
     reason=str((answer.get("incomplete_details") or {}).get("reason") or "unknown")
     if not re.fullmatch(r"[a-zA-Z0-9_]{1,100}",reason):reason="unknown"
     record("COMPLETED" if answer.get("status")=="completed" else "INCOMPLETE",
-           {**usage,"search_calls":searches,"incomplete_reason":reason if answer.get("status")!="completed" else None},round(cost,6) if usage else None)
+           {**usage,**billing,"search_calls":searches,"incomplete_reason":reason if answer.get("status")!="completed" else None},cost)
     if answer.get("status")!="completed":raise RuntimeError("Incomplete model response "+stage+" "+reason)
     chunks=[]; sources=set()
     for x in outputs:
@@ -179,7 +202,7 @@ def api_request(db,model,stage,instructions,data,max_output,search_calls=0):
     try:
         result=json.loads(raw)
     except ValueError:
-        record("INVALID_JSON",{**usage,"search_calls":searches},round(cost,6) if usage else None)
+        record("INVALID_JSON",{**usage,**billing,"search_calls":searches},cost)
         raise ValueError("Invalid JSON response "+stage) from None
     if not isinstance(result,dict):raise RuntimeError("Expected JSON object "+stage)
     return result,sources
@@ -784,8 +807,8 @@ def analyze(db,fund,roster,events,new_keys,prev,health,delta,fp,coverage=None,ga
     model_health={k:v for k,v in health.items() if not k.startswith(information_coverage.CHANNELS)} if info else health
     refs=analysis_references.AnalysisReferences(events,info)
     p+="\nWAŻNE: jedynymi identyfikatorami zweryfikowanych faktów w tym zadaniu są krótkie V0, V1 itd. z verified_events.event_key. W event_keys, impulse_event_key i change_event_keys używaj dokładnie tych identyfikatorów; żadnych skrótów z poprzednich zadań, E/B, tickerów, opisów ani nowych identyfikatorów. Otwarta lista U0, U1 itd. z coverage.company_information.unresolved służy wyłącznie blocking_event_keys: to NIE są dowody. Brak dowodu = pusta lista i, dla impulsu bez potwierdzenia, null, nie wymyślaj identyfikatora. Przed odpowiedzią sprawdź każde odwołanie względem bieżących list. W opisach używaj nazw wydarzeń, nie numerów identyfikatorów. materiality_context zawiera zweryfikowane odwołania w bieżącym katalogu, nie gotową ocenę."
-    result,_=api_request(db,SOL,"analysis",p,{"asof":stamp(),"ny_time":now().astimezone(NY).isoformat(),
-      "fundamentals":compact_fund_for_ai(fund),"roster_verification":roster,"verified_events":refs.events(events),"new_keys":refs.new_keys(new_keys),
+    result,_=api_request(db,SOL,"analysis",p,{"fundamentals":compact_fund_for_ai(fund),"roster_verification":roster,
+      "asof":stamp(),"ny_time":now().astimezone(NY).isoformat(),"verified_events":refs.events(events),"new_keys":refs.new_keys(new_keys),
       "fundamental_delta":delta,"previous_state":refs.prior(prior),"feed_health":model_health,"coverage":refs.coverage(model_coverage),"materiality_context":refs.gate(gate_context)},10000)
     result=refs.decode(result)
     corrections=information_coverage.reconcile(result,info,events) if info else []
