@@ -58,6 +58,7 @@ def assess(roster, health, metrics, reviews, pending, tracked=(), at=None):
             continue
         p = r.get("payload") or {}
         key = r["event_key"]
+        if p.get("session_queue")=="WATCH" and key not in tracked:continue
         tickers = affected_tickers(r, roster)
         # A headline explicitly scoped to a different issuer is not an
         # unscoped index-wide event merely because that issuer is absent.

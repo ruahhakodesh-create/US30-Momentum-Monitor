@@ -35,7 +35,7 @@ class PacketTests(unittest.TestCase):
         cheap.assert_called_once();native.assert_called_once()
         self.assertEqual(len(cheap.call_args.args[1]),6)
         self.assertEqual(native.call_args.args[1][0]["event_key"],"0")
-        self.assertEqual({r["event_key"]:r["status"] for r in updates},{"0":"unverified","1":"candidate","2":"unverified"})
+        self.assertEqual({r["event_key"]:r["status"] for r in updates},{"0":"unverified","1":"unverified","2":"unverified"})
         self.assertEqual(stats["cheap_reviewed"],3)
     def test_budget_deferral_does_not_close_or_search(self):
         self.room.side_effect=None;self.room.return_value=0

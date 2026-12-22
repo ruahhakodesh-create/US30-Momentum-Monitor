@@ -11,6 +11,7 @@ def relevant_blockers(reviews, previous_keys=()):
     for r in reviews:
         if r.get("status") not in ("candidate","unverified"):continue
         p=r.get("payload") or {}
+        if p.get("session_queue")=="WATCH" and r["event_key"] not in previous_keys:continue
         rows.append({"event_key":r["event_key"],"status":r["status"],
                      "title":str(p.get("title") or "")[:240],"theme":p.get("theme"),
                      "priority":p.get("priority") or "UNKNOWN"})

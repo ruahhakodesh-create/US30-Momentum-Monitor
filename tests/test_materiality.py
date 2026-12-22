@@ -175,7 +175,7 @@ class MaterialityTests(unittest.TestCase):
             st.enter_context(patch.object(m,"collect_candidates",return_value=([pending],[row])))
             st.enter_context(patch.object(m,"resolve_verified_groups",side_effect=lambda db,rs:rs))
             st.enter_context(patch.object(m,"mark_processed"))
-            st.enter_context(patch.object(m,"classify",side_effect=RuntimeError("API budget exhausted (global or stage allowance: classify)")))
+            st.enter_context(patch.object(m,"triage_candidates",return_value=([],{"selection_deferred":1},["API budget exhausted (global or stage allowance: triage)"])))
             st.enter_context(patch.object(m,"api_request",side_effect=self.provider(verdict)))
             st.enter_context(patch.object(m,"verify_roster",return_value={}))
             sol=st.enter_context(patch.object(m,"analyze",return_value={"id":"signal-2","direction":"UP","evidence":{"processed_keys":["a"]}}))

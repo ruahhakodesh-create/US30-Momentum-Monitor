@@ -1,7 +1,7 @@
 name: US30 API code tests
 on:
   push:
-    branches: [main, impact-reaction-v2, budget-policy-v3, multi-channel-coverage, warsaw-analysis-window, two-horizon-context, dashboard-panel-v1, analysis-reference-fix, api-token-budget-fix, signal-and-cost-fix, official-policy-priority, verification-packets]
+    branches: [main, impact-reaction-v2, budget-policy-v3, multi-channel-coverage, warsaw-analysis-window, two-horizon-context, dashboard-panel-v1, analysis-reference-fix, api-token-budget-fix, signal-and-cost-fix, official-policy-priority, verification-packets, session-selection-v2]
     paths:
       - 'monitor/**'
       - 'tests/**'
@@ -117,3 +117,33 @@ jobs:
               else:
                   print("OBSERVATION_ONLY no exact publication timestamp",flush=True)
           PY
+
+  production_session_screen:
+    # Explicit, release-scoped re-screen of the existing backlog. The normal
+    # collector remains the only source of full decisions/market timestamps.
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'Release session selection v2 and re-screen existing queue'
+    needs: [test, budget_sql]
+    concurrency:
+      group: us30-collector
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Re-screen existing queue within unchanged budget
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          python - <<'PYCODE'
+          import json
+          from monitor.common import DB
+          from monitor.api_monitor import screen_backlog_release
+          print("SESSION_BACKLOG_SCREEN",json.dumps(screen_backlog_release(DB())),flush=True)
+          PYCODE

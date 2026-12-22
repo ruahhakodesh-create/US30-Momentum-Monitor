@@ -225,9 +225,11 @@ function makeView(data){
   if(invalid)impulseNote='Brak aktualnego potwierdzenia — poprzednia ocena nie jest sygnałem.';
   if(suspended&&!notice){notice='Potwierdzony impuls jest wstrzymany przez kontrolę reakcji.';noticeTone='red'}
   const queueN=!paused&&coverage?nonnegative(run?.unreviewed):null,queueP=!paused&&coverage?nonnegative(run?.pending):null;
-  const queueValue=queueN!==null&&queueP!==null?number.format(queueN+queueP):'—';
+  const selection=nonnegative(run?.selectionPending),watchCount=nonnegative(run?.watchCount);
+  const awaitingScreen=queueN===null?null:queueN+(selection??0);
+  const queueValue=awaitingScreen!==null&&queueP!==null?number.format(awaitingScreen+queueP):'—';
   const unconfirmed=nonnegative(run?.unverified);
-  const queueNote=queueN!==null&&queueP!==null?number.format(queueN)+' nagłówków · '+number.format(queueP)+' kandydatów'+(unconfirmed!==null?' · '+number.format(unconfirmed)+' niepotwierdzonych':''):'Brak aktualnego pomiaru';
+  const queueNote=queueN!==null&&queueP!==null?number.format(awaitingScreen)+' do selekcji · '+number.format(queueP)+' do weryfikacji'+(watchCount!==null?' · '+number.format(watchCount)+' obserwowanych':'')+(unconfirmed!==null?' · '+number.format(unconfirmed)+' niepotwierdzonych':''):'Brak aktualnego pomiaru';
   const coverageValue=coverage&&nonnegative(coverage.covered_count)!==null&&coverage.covered_count<=30?coverage.covered_count+'/30':'—';
   const coverageNote=coverage?.source_gap_tickers?.length?'Luki: '+coverage.source_gap_tickers.join(', '):coverageValue!=='—'?'Pokrycie kanałów, nie kompletność wiadomości':'Brak aktualnego pomiaru';
   const materialityNote=run?.analysis==='MATERIALITY_HOLD'?(run.materiality?.reason||'Nie stwierdzono materialnej zmiany.'):
