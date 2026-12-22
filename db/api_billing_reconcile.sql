@@ -27,6 +27,6 @@ with locked as materialized (select pg_catalog.pg_advisory_xact_lock(80913873)),
  update public.api_calls a set cost_usd=p.corrected,
    usage=a.usage||jsonb_build_object('billing_method','standard_cache_v1','legacy_cost_usd',p.cost_usd)
  from priced p where a.id=p.id and a.usage->>'billing_method' is null
- return a.cost_usd as new_cost,p.cost_usd as legacy_cost
+ returning a.cost_usd as new_cost,p.cost_usd as legacy_cost
 )
 select count(*) as reconciled,coalesce(sum(new_cost-legacy_cost),0) as cost_delta_usd from changed;

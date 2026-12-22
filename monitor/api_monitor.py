@@ -89,9 +89,16 @@ def count_analysis_input(body):
         if r.ok:
             data=r.json()
             count=data.get("input_tokens") if isinstance(data,dict) else None
-            if api_billing.is_count(count) and count>0 and data.get("object")=="response.input_tokens":return count
-    except (requests.RequestException,ValueError):
-        pass
+            if api_billing.is_count(count) and count>0 and data.get("object","response.input_tokens")=="response.input_tokens":return count
+            print("TOKEN_COUNT_INVALID_RESPONSE", "has_input_tokens", isinstance(data,dict) and "input_tokens" in data, "count_type", type(count).__name__, flush=True)
+        else:
+            try:error=(r.json().get("error") or {})
+            except (ValueError,AttributeError):error={}
+            if not isinstance(error,dict):error={}
+            fields={k:v for k in ("code","type","param") if isinstance((v:=error.get(k)),str) and re.fullmatch(r"[a-zA-Z0-9_.\[\]-]{1,120}",v)}
+            print("TOKEN_COUNT_HTTP",r.status_code,fields,flush=True)
+    except (requests.RequestException,ValueError) as exc:
+        print("TOKEN_COUNT_UNAVAILABLE",type(exc).__name__,flush=True)
     return None
 
 def api_request(db,model,stage,instructions,data,max_output,search_calls=0):
