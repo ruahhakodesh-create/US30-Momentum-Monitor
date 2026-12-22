@@ -24,11 +24,12 @@ def get_exa_status(db):
     return {"status":u.get("status","READY") if os.getenv("EXA_API_KEY","").strip() else "MISSING_KEY",
             "key_configured":bool(os.getenv("EXA_API_KEY","").strip()),"day_calls":sum(str(r.get("at",""))[:10]==at.date().isoformat() for r in calls),"month_calls":len(calls),
             "estimated_month_max_usd":round(len(calls)*.004,4),"last":u.get("last")}
-def exa_search(db,row,at=None):
+def exa_search(db,row,at=None,outcome=None,reuse_documents=False):
     """One bounded search per unique event per day. Existing collector lock
     serializes writes; reserve attempt before network I/O. No extra endpoints,
     summaries, live-crawl or paid upgrades. Never log the credential or text."""
     at=(at or now()).astimezone(timezone.utc)
+    if outcome is not None:outcome.update(attempted=False,status='NOT_ATTEMPTED')
     if not analysis_window.is_open(at):return []
     key=os.getenv("EXA_API_KEY","").strip()
     if not key:return []
@@ -36,8 +37,15 @@ def exa_search(db,row,at=None):
     event=row["event_key"];today=at.date().isoformat()
     title=str(row.get("payload",{}).get("title") or "")[:300]
     if not title:return []
+    previous=next((r for r in reversed(calls) if r.get("event")==event and str(r.get("at",""))[:10]==today),None)
+    if previous:
+        if reuse_documents and previous.get("status") in ("OK","NO_USABLE_RESULTS"):
+            docs=previous.get("documents",[])
+            if previous["status"]=="NO_USABLE_RESULTS" or docs:
+                if outcome is not None:outcome.update(attempted=True,status=previous["status"],cached=True)
+                return docs
+        return []
     if len(calls)>=MAX_MONTHLY or sum(str(r.get("at",""))[:10]==today for r in calls)>=MAX_DAILY:return []
-    if any(r.get("event")==event and str(r.get("at",""))[:10]==today for r in calls):return []
     if u.get("cooldown_until","")>at.isoformat():return []
     # This project has no paid Exa allowance. A dedicated free-tier key is
     # required; local 1500/month cap is within the published $10 allowance.
@@ -77,7 +85,13 @@ def exa_search(db,row,at=None):
     except Exception as e:
         status=type(e).__name__;cooldown=(at+timedelta(hours=1)).isoformat()
     call.update(status=status,returned=len(docs),reported_cost_usd=reported)
+    # Bounded source cache permits verification after a failed/deferred
+    # inference without buying a second search. The ledger remains intact.
+    if status=="OK" and docs:call["documents"]=docs
+    cached=[r for r in calls if r.get("documents")]
+    for r in cached[:-12]:r.pop("documents",None)
     u={"calls":calls,"status":status,"last":stamp()}
     if cooldown:u["cooldown_until"]=cooldown
     sources.put(db,EXA_KEY,u)
+    if outcome is not None:outcome.update(attempted=True,status=status)
     return docs

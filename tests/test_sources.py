@@ -76,6 +76,23 @@ class SourceTests(unittest.TestCase):
         b={**a,"fmp":{**a["fmp"],"retrieved_at":"y"}}
         self.assertEqual(fundamental_values({"rows":[a]}),fundamental_values({"rows":[b]}))
         self.assertEqual(compact_fund_for_ai({"rows":[a]})["rows"][0]["fmp"]["data"],a["fmp"]["data"])
+    def test_direct_publisher_requires_original_dated_article(self):
+        title="Company announces important financial results"
+        row={"payload":{"url":"https://www.reuters.com/business/company-test","title":title,"theme":"company_AAPL"}}
+        html=('<meta property="article:published_time" content="2026-12-20T19:00:00Z"><h1>'+title+'</h1><article><p>'+("Synthetic test sentence for the source extractor, not a financial claim. "*6)+'</p></article>').encode()
+        response=Mock(status_code=200);response.iter_content.return_value=[html]
+        with patch.object(sources.requests,"get") as get:
+            get.return_value.__enter__.return_value=response
+            docs=sources.publisher_direct_evidence(row,self.at)
+            self.assertEqual(len(docs),1)
+            self.assertEqual(docs[0]["origin"],"DIRECT_PUBLISHER")
+            self.assertIn("2026-12-20",docs[0]["excerpt"])
+            self.assertFalse(get.call_args.kwargs["allow_redirects"])
+            response.iter_content.return_value=[html.replace(b"2026-12-20",b"2026-12-25")]
+            self.assertEqual(sources.publisher_direct_evidence(row,self.at),[])
+            get.reset_mock()
+            self.assertEqual(sources.publisher_direct_evidence({"payload":{**row["payload"],"url":"https://unknown.example/article"}},self.at),[])
+            get.assert_not_called()
     def test_roster_has_configured_issuers(self):
         from monitor.common import BASELINE
         self.assertEqual(set(sources.IR),set(BASELINE))

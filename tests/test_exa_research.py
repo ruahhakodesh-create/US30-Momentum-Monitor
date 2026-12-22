@@ -33,6 +33,9 @@ class ExaTests(unittest.TestCase):
             docs=w.exa_search(self.db,self.row,self.at)
             self.assertEqual(len(docs),1)
             self.assertEqual(w.exa_search(self.db,self.row,self.at),[])
+            outcome={}
+            self.assertEqual(w.exa_search(self.db,self.row,self.at,outcome=outcome,reuse_documents=True),docs)
+            self.assertTrue(outcome["cached"])
             self.assertEqual(call.call_count,1)
     def test_exa_verifier_requires_exact_quote_and_date(self):
         doc={"url":"https://www.microsoft.com/news","provider_publication":"2026-12-21T09:00:00Z","excerpt":"December 21, 2026. Microsoft announces a material update to its financial guidance."}

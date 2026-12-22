@@ -516,6 +516,64 @@ def official_direct_evidence(row):
                  "excerpt":excerpt,"origin":"DIRECT_OFFICIAL_RELEASE"}]
     except Exception:return []
 
+# Direct retrieval of known original, publicly accessible company articles.
+# No arbitrary URL fetching, no paywall bypass, no Google redirect traversal.
+PUBLIC_PUBLISHERS={"reuters.com","apnews.com","cnbc.com","investing.com","finance.yahoo.com"}
+
+def publisher_direct_evidence(row,at=None):
+    p=row.get("payload") or {};url=p.get("url")
+    if not str(p.get("theme") or "").startswith("company_") or not https_url(url):return []
+    at=at or now()
+    try:
+        host=(urlsplit(url).hostname or "").lower().removeprefix("www.")
+        if host not in PUBLIC_PUBLISHERS or urlsplit(url).port not in (None,443):return []
+        # Restrict to a public page, never follow an untrusted redirect.
+        import json
+        with requests.get(url,headers=UA,timeout=(5,10),allow_redirects=False,stream=True) as resp:
+            if resp.status_code!=200:return []
+            body=bytearray()
+            for chunk in resp.iter_content(32768):
+                body.extend(chunk)
+                if len(body)>2_000_000:return []
+        soup=BeautifulSoup(bytes(body),"html.parser")
+        h=soup.find("h1");title=" ".join(h.stripped_strings) if h else ""
+        words=lambda value:{w for w in re.findall(r"[a-z0-9]+",value.casefold()) if len(w)>3}
+        a,b=words(title),words(str(p.get("title") or ""))
+        if not a or not b or len(a&b)<max(2,min(len(a),len(b))//2):return []
+        dates=[]
+        for tag in soup.select('meta[property="article:published_time"],meta[itemprop="datePublished"]'):
+            value=publication(tag.get("content"))
+            if value:dates.append(value)
+        # Some publishers expose the original date in Article JSON-LD.
+        def visit(data):
+            if isinstance(data,list):
+                for x in data:visit(x)
+            elif isinstance(data,dict):
+                kinds=data.get("@type",[])
+                if isinstance(kinds,str):kinds=[kinds]
+                if any(k in ("NewsArticle","Article","ReportageNewsArticle","BlogPosting") for k in kinds):
+                    value=publication(data.get("datePublished"))
+                    if value:dates.append(value)
+                if "@graph" in data:visit(data["@graph"])
+        for tag in soup.select('script[type="application/ld+json"]'):
+            try:visit(json.loads(tag.string or tag.get_text()))
+            except (TypeError,ValueError,RecursionError):continue
+        if not dates or len({d[2].date() for d in dates})!=1:return []
+        pub=next((x for x in dates if x[1]=="TIMESTAMP"),dates[0])
+        if pub[2]<at-timedelta(days=4) or pub[2]>at:return []
+        article=soup.find("article") or soup.find("main")
+        if article is None:return []
+        for tag in article.select("script,style,nav,footer,aside,form"):tag.decompose()
+        paragraphs=[" ".join(x.stripped_strings) for x in article.find_all("p")]
+        text=" ".join(x for x in paragraphs if len(x)>=35)
+        if len(text)<250:return []
+        # The source's actual metadata is included as an attributable date
+        # fragment; not an invented publication time from the RSS headline.
+        excerpt=("Publication date in original article metadata: "+pub[0]+"\n"+text)[:4000]
+        return [{"url":url,"title":title,"provider_publication":pub[0],"provider_precision":pub[1],
+                 "excerpt":excerpt,"origin":"DIRECT_PUBLISHER"}]
+    except (requests.RequestException,ValueError,TypeError,AttributeError):return []
+
 def source_review_stats(reviews):
     stats={}
     for r in reviews:
