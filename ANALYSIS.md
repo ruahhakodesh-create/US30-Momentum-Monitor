@@ -1,3 +1,14 @@
+# US30 Momentum Monitor — AKTUALNY tryb godzinowy (23.12.2026)
+
+- Jedna bezpłatnie zebrana i zduplikowana tylko raz paczka Pythona: 30 spółek, wagi cenowe, fundamenty, makro, polityka, wiadomości i pobrane teksty źródłowe.
+- Jedno wywołanie gpt-6-luna na godzinę, pon.–pt. 09:00–21:00 czasu Warszawy; identyczna paczka nie generuje ponownego kosztu. W zewnętrznym cron-job.org pozostaje dotychczasowe wyzwalanie, lecz kolektor pomija drugi i następne przebiegi w tej samej godzinie przed pobieraniem danych.
+- Zero płatnych wywołań Exa, web search, Sol, klasyfikatorów i weryfikatorów. Żadnej kolejki płatnej weryfikacji. Limit aplikacji 0,30 USD/dzień i 0,03 USD rezerwacji na wywołanie.
+- AI sam analizuje dwa horyzonty, wpływ na każdą spółkę i ryzyko odwrócenia; Python oblicza ważone wyniki i sprawdza dowody. Brak wiadomości istotnej przy działających kanałach nie jest blokadą. Nie wymusza się sygnału i nie uznaje nagłówków za potwierdzone fakty. Ceny wyłącznie do wag i niezależnej kontroli reakcji rynku.
+
+Poniższe sekcje dokumentują poprzednią architekturę. Nie stanowią instrukcji operacyjnych dla nowego kolektora `monitor/hourly_monitor.py`; żaden wcześniejszy płatny etap nie jest uruchamiany.
+
+---
+
 # US30 Momentum Monitor — analiza informacyjna, tryb API
 
 ## Cel niezmienny
