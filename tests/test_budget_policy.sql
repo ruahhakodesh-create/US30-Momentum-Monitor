@@ -107,7 +107,8 @@ truncate public.api_calls;
 do $$
 begin
   insert into public.api_calls(stage,model,reserve_usd,cost_usd)
-    select 'verify','gpt-6-luna',.01,.001 from generate_series(1,4);
+    select 'verify','gpt-6-luna',.01,.001 from generate_series(1,3);
+  if public.monitor_reserve_api('verify','gpt-6-luna',.01) is null then raise exception 'Fourth search blocked by time of day'; end if;
   if public.monitor_reserve_api('verify','gpt-6-luna',.01) is not null then raise exception 'Fifth native search allowed'; end if;
   insert into public.api_calls(stage,model,reserve_usd,cost_usd)
     values('macro_pre_release','gpt-6-luna',.01,.001);

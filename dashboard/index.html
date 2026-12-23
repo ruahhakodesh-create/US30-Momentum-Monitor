@@ -203,13 +203,15 @@ function makeView(data){
   }else if(run?.status==='BUDGET_LIMIT'||run?.budgetDeferred){status='Ograniczenie budżetu';statusTone='red';notice='Nie wszystkie informacje zostały zweryfikowane z powodu limitu API.';noticeTone='red'}
   else if(stale){status='Brak świeżego sprawdzenia';notice='Ostatnie sprawdzenie jest starsze niż 45 minut.'}
   else if(run?.analysis==='WAITING_HOURLY_DECISION'){status='Czeka na kontrolę godzinową';notice='Nowe zweryfikowane fakty czekają na ocenę. Priorytetowe zdarzenia są analizowane bez czekania na godzinę.'}
+  else if(run?.researchDeferred){status='Weryfikacja ograniczona';notice='Część informacji czeka na weryfikację. Limit wyszukiwania nie oznacza wyczerpania całego budżetu.'}
   else if(run?.status==='BACKLOG'){status='Weryfikacja w toku'}
   else if(run?.status==='PARTIAL'){status='Niepełna weryfikacja'}
   else if(run?.status==='PAUSED'){status='Analiza wstrzymana'}
   else if(run?.status==='OK'){status='Monitoring działa';statusTone='green'}
   else if(run){status='Sprawdzanie danych'}
   const invalid=!run||paused||stale||run.status==='PAUSED'||run.analysis==='WAITING_HOURLY_DECISION'||statusTone==='red'||suspended;
-  const confirmed=hasContext&&!invalid&&['UP','DOWN'].includes(effective)&&c.confirmed_direction===effective;
+  const researchCritical=!!run?.researchDeferred&&(Number(run?.highPriority)>0||Number(run?.unreviewed)>0||Number(run?.selectionPending)>0);
+  const confirmed=hasContext&&!invalid&&!researchCritical&&['UP','DOWN'].includes(effective)&&c.confirmed_direction===effective;
   const active=confirmed?effective:null;
   const verdict=hasContext?verdicts[c.state]:['Nieustalone','Brak aktualnego kontekstu kierunkowego.','gray'];
   const verdictNote=[verdict[1]];
@@ -223,6 +225,7 @@ function makeView(data){
   const conflict=hasContext&&['UP','DOWN'].includes(c.fundamental_direction)&&['UP','DOWN'].includes(moveDir)&&c.fundamental_direction!==moveDir;
   let impulseValue=invalid?'WSTRZYMANY':active==='UP'?'WZROSTOWY':active==='DOWN'?'SPADKOWY':latest?'NIEUSTALONY':'—';
   let impulseNote=suspended?'Kontrola reakcji wstrzymała sygnał do nowej analizy.':reactionLabels[imp?.status]||(latest?'Ocena potwierdzonego impulsu jest odrębna od tła.':'Oczekiwanie na analizę.');
+  if(researchCritical&&!invalid)impulseNote='Istotne nowe wiadomości nadal wymagają weryfikacji.';
   if(invalid)impulseNote='Brak aktualnego potwierdzenia — poprzednia ocena nie jest sygnałem.';
   if(suspended&&!notice){notice='Potwierdzony impuls jest wstrzymany przez kontrolę reakcji.';noticeTone='red'}
   const queueN=!paused&&coverage?nonnegative(run?.unreviewed):null,queueP=!paused&&coverage?nonnegative(run?.pending):null;
@@ -240,9 +243,9 @@ function makeView(data){
   return{
     hasContext,direction:active?directionLabel[active]:invalid&&run?'WSTRZYMANY':hasContext?'BRAK SYGNAŁU':'OCZEKIWANIE',directionTone:tone(active),
     arrow:active==='UP'?'↑':active==='DOWN'?'↓':'',
-    hint:active?'Potwierdzony bieżący impuls informacyjny. Nie jest gwarancją kierunku ceny.':invalid&&run?'Brak aktualnego potwierdzenia. Nie używaj zapisanej oceny jako bieżącego sygnału.':'Samo tło fundamentalne nie stanowi bieżącego sygnału.',
-    verdict:invalid?'Ocena nieaktualna':conflict&&!active?'Ruch przeciwny do tła':verdict[0],
-    verdictNote:(invalid?'Monitoring nie potwierdził aktualności oceny. ':'' )+(conflict?'Kontrakt YM od 09:00 porusza się przeciwnie do tła fundamentalnego. Sam ruch nie potwierdza odwrócenia. ':'' )+(!invalid?verdictNote.join(' '):''),
+    hint:active?'Potwierdzony bieżący impuls informacyjny. Nie jest gwarancją kierunku ceny.':invalid&&run?'Brak aktualnego potwierdzenia. Nie używaj zapisanej oceny jako bieżącego sygnału.':researchCritical?'Istotne informacje nie zostały jeszcze potwierdzone.':'Samo tło fundamentalne nie stanowi bieżącego sygnału.',
+    verdict:invalid?'Ocena nieaktualna':researchCritical?'Ryzyko nierozstrzygnięte':conflict&&!active?'Ruch przeciwny do tła':verdict[0],
+    verdictNote:(invalid?'Monitoring nie potwierdził aktualności oceny. ':'' )+(conflict?'Kontrakt YM od 09:00 porusza się przeciwnie do tła fundamentalnego. Sam ruch nie potwierdza odwrócenia. ':'' )+(!invalid?(researchCritical?'Istotne informacje nadal wymagają potwierdzenia.':verdictNote.join(' ')):''),
     verdictTone:invalid||conflict?'red':verdict[2],
     fundamental:hasContext?(backgroundLabel[c.fundamental_direction]||'—'):'—',fundTone:hasContext?tone(c.fundamental_direction):'gray',
     daily:hasContext?(dayLabel[c.daily_mix]||'—'):'—',dailyTone:hasContext&&c.daily_mix==='UP_ONLY'?'green':hasContext&&c.daily_mix==='DOWN_ONLY'?'red':'gray',

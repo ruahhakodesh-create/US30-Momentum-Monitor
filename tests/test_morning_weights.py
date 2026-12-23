@@ -17,12 +17,16 @@ class MorningWeightTests(unittest.TestCase):
         self.assertEqual(len(result["weights"]),30)
         self.assertAlmostEqual(result["weights"]["T00"],2/sum(i*2 for i in range(1,31)))
         self.assertTrue(w.valid_weights(result,self.roster))
+    def test_stock_closes_can_be_newer_than_index(self):
+        self.frame.loc["2026-12-22",("Close",w.INDEX)]=float("nan")
+        self.assertEqual(w.close_weights(self.frame,self.roster,self.at)["price_date"],"2026-12-22")
     def test_never_mix_days_when_one_close_missing(self):
         self.frame.loc["2026-12-22",("Close","T00")]=float("nan")
         with self.assertRaises(ValueError):w.close_weights(self.frame,self.roster,self.at)
     def test_refresh_window(self):
         self.assertTrue(w.due(self.at));self.assertTrue(w.due(self.at+timedelta(minutes=30)))
-        self.assertFalse(w.due(self.at+timedelta(minutes=45)))
+        self.assertTrue(w.due(self.at+timedelta(minutes=45)))
+        self.assertFalse(w.due(self.at+timedelta(hours=5)))
         self.assertFalse(w.due(self.at-timedelta(minutes=1)))
         self.assertFalse(w.due(self.at+timedelta(days=3)))
     def test_morning_overlay_never_replace_newer_or_equal_daily(self):

@@ -1,7 +1,7 @@
 name: US30 API code tests
 on:
   push:
-    branches: [main, impact-reaction-v2, budget-policy-v3, multi-channel-coverage, warsaw-analysis-window, two-horizon-context, dashboard-panel-v1, analysis-reference-fix, api-token-budget-fix, signal-and-cost-fix, official-policy-priority, verification-packets, session-selection-v2, small-triage-exact, cost-first-schedule-v3, morning-weights-queue-v4]
+    branches: [main, impact-reaction-v2, budget-policy-v3, multi-channel-coverage, warsaw-analysis-window, two-horizon-context, dashboard-panel-v1, analysis-reference-fix, api-token-budget-fix, signal-and-cost-fix, official-policy-priority, verification-packets, session-selection-v2, small-triage-exact, cost-first-schedule-v3, morning-weights-queue-v4, unblock-research-v5]
     paths:
       - 'monitor/**'
       - 'tests/**'
@@ -47,7 +47,7 @@ jobs:
           print("PROVIDER_EXACT_COUNT",count,"LOCAL_INPUT_BOUND",bound,flush=True)
           PYCODE
       - name: Verify actual closing prices (read-only Yahoo and DB, no paid API)
-        if: github.ref == 'refs/heads/morning-weights-queue-v4'
+        if: github.ref == 'refs/heads/morning-weights-queue-v4' || github.ref == 'refs/heads/unblock-research-v5'
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}

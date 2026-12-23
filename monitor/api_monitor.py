@@ -885,16 +885,15 @@ def native_eligible(row,tracked):
 
 def next_research_slot(at):
     local=at.astimezone(analysis_window.WARSAW)
-    for hour in (9,12,15,18):
-        t=local.replace(hour=hour,minute=0,second=0,microsecond=0)
-        if t>local:return t
     t=(local+timedelta(days=1)).replace(hour=9,minute=0,second=0,microsecond=0)
     while t.weekday()>=5:t+=timedelta(days=1)
     return t
 
-def verification_due(row,fund,at):
+def verification_due(row,fund,at,released=False):
     # A newly available direct original may bypass any search-quota wait.
     if macro_watch.direct_evidence(row) or sources.priority_trade_policy(row) or sec_direct_evidence(row,fund):return True
+    # Old time-sliced quota waits can be released under the new daily policy.
+    if released and row["payload"].get("verification_wait_reason")=="NATIVE_BUDGET_OR_QUOTA":return True
     retry_at=row["payload"].get("verification_retry_at")
     if not retry_at:return True
     try:return at>=datetime.fromisoformat(retry_at)
@@ -994,14 +993,18 @@ def verify_selected_packet(db,representatives,recent,fund,tracked):
     unresolved=[r for r in rest if r["event_key"] not in updates]
     fallback=[r for r in unresolved if r["event_key"] in attempted_keys and native_eligible(r,tracked)]
     native_deferred=set()
-    for row in fallback[:NATIVE_FALLBACK_PER_CYCLE]:
-        key=row["event_key"]
+    # One paid search; only batch related high-priority items.
+    if fallback:
+        first=fallback[0]
+        theme=first["payload"].get("theme")
+        batch=[first]+[r for r in fallback[1:] if theme and r["payload"].get("theme")==theme and r["payload"].get("priority")=="H"][:3]
+        keys={r["event_key"] for r in batch}
         try:
             stats["native_attempted"]+=1
-            found=verify_batch(db,[row],recent,fund,_direct={key:[]},_try_exa=False)
+            found=verify_batch(db,batch,recent,fund,_direct={key:[] for key in keys},_try_exa=False)
             record(found);recent=verified_context(found)+recent
         except (RuntimeError,ValueError,TypeError) as exc:
-            if budget_error(exc):native_deferred.add(key)
+            if budget_error(exc):native_deferred.update(keys)
             remember_error(exc)
     # Close only a real, inconclusive low-cost verification. Priority
     # candidates still needing native verification stay in the queue.
@@ -1028,7 +1031,7 @@ def verify_selected_packet(db,representatives,recent,fund,tracked):
         payload={**actual["payload"],"verification_last_visit":stamp()}
         if key in native_deferred:
             payload["verification_retry_at"]=next_research_slot(now()).isoformat()
-            payload["verification_wait_reason"]="NATIVE_BUDGET_OR_QUOTA"
+            payload["verification_wait_reason"]="NATIVE_DAILY_LIMIT"
         visited.append({**actual,"payload":payload,"updated_at":stamp()})
     if visited:save_reviews(db,visited);record(visited)
     stats["waiting_for_quota"]=len(native_deferred)
@@ -1589,7 +1592,9 @@ def run_monitor(db,mode,collect=True):
         if priority_cycle:representatives=[r for r in representatives if macro_watch.direct_evidence(r) or (not fast_only and sources.priority_trade_policy(r))]
         stock_weights={x["ticker"]:x["weight"] for x in fund["rows"]}
         representatives.sort(key=lambda r:verification_order(r,stock_weights,tracked))
-        ready=[r for r in representatives if verification_due(r,fund,now())]
+        try:released=stage_remaining(db,"verify")>0
+        except (RuntimeError,ValueError,TypeError):released=False
+        ready=[r for r in representatives if verification_due(r,fund,now(),released)]
         report["verification_quota_wait"]=len(representatives)-len(ready)
         updates={}
         verification_errors=[]
@@ -1625,9 +1630,12 @@ def run_monitor(db,mode,collect=True):
                        "unverified":sum(r["status"]=="unverified" for r in reviews),"new_verified":len(new)})
         if report["unreviewed"] or report["verification_pending"] or report["selection_pending"]:
             status="BACKLOG"
-        if budget_deferred:status="BUDGET_LIMIT"
-        if verification_errors:
-            status="BUDGET_LIMIT" if budget_error(RuntimeError(verification_errors[0])) else "ERROR"
+        if budget_deferred or report["verification_quota_wait"]:
+            report["research_deferred"]=True
+            report["blocking_budget"]=float(db.rpc("monitor_api_remaining"))<=0
+            if report["blocking_budget"]:status="BUDGET_LIMIT"
+            elif status=="OK":status="PARTIAL"
+        if any(not budget_error(RuntimeError(e)) for e in verification_errors):status="ERROR"
         values=fundamental_values(fund);fp=digest(values)
         ctl=control(db,"fundamentals")
         # Preserve the last observed FMP baseline across temporary entitlement or transport gaps.
@@ -1650,7 +1658,7 @@ def run_monitor(db,mode,collect=True):
                 except RuntimeError as exc:
                     if not budget_error(exc):raise
                     verdict=None
-                    status="BUDGET_LIMIT";report["budget_deferred"]=True
+                    status="BUDGET_LIMIT";report["budget_deferred"]=True;report["blocking_budget"]=True
                     report["budget_stage_errors"].append(str(exc))
             if verdict is not None:
                 if not isinstance(verdict.get("material"),bool):raise RuntimeError("Invalid fundamental filter")
@@ -1716,8 +1724,10 @@ def run_monitor(db,mode,collect=True):
         if collect and not decision_first and status!="BUDGET_LIMIT" and not priority_cycle:
             capture_pre_release_consensus(db,fund)
             if "macro_calendar" in report:report["macro_calendar"]["survey_expectations"]=len(fund.get("release_calendar",{}).get("survey_consensus",[]))
+        if report.get("analysis")=="COMPLETED" and report.get("research_deferred") and status!="ERROR":status="PARTIAL"
         if status=="BUDGET_LIMIT":
-            if report.get("analysis")=="COMPLETED":status="PARTIAL"
+            report["blocking_budget"]=True
+            if report.get("analysis")=="COMPLETED":status="PARTIAL";report["blocking_budget"]=False
             elif not report.get("error") and report.get("budget_stage_errors"):
                 report["error"]=report["budget_stage_errors"][0]
             report["remaining_budget"]=float(db.rpc("monitor_api_remaining"))
@@ -1729,6 +1739,7 @@ def run_monitor(db,mode,collect=True):
         status="BUDGET_LIMIT" if budget_error(e) else "ERROR"
         report["error"]=str(e)[:180] if isinstance(e,RuntimeError) else type(e).__name__
         if status=="BUDGET_LIMIT":
+            report["blocking_budget"]=True
             report["analysis"]="BUDGET_DEFERRED"
             report["remaining_budget"]=float(db.rpc("monitor_api_remaining"))
         # RuntimeError strings are internal fixed messages only; do not dump HTTP responses.

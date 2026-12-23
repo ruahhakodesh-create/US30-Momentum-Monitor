@@ -70,6 +70,19 @@ class PacketTests(unittest.TestCase):
         self.assertEqual(updates[0]["status"],"candidate")
         self.assertEqual(stats["waiting_for_quota"],1)
         self.assertFalse(m.verification_due(updates[0],{},m.now()))
+    def test_related_priority_events_share_one_search(self):
+        rows=[event(1,"H","energy"),event(2,"H","energy"),event(3,"H","finance")]
+        for row in rows:row["payload"]["cheap_review_status"]="NO_USABLE_SOURCE"
+        with patch.object(m,"verify_batch",side_effect=lambda db,batch,*a,**kw:[{**r,"status":"unverified"} for r in batch]) as native:
+            updates,stats,_,_=m.verify_selected_packet(self.db,rows,[],{},set())
+        native.assert_called_once()
+        self.assertEqual([r["event_key"] for r in native.call_args.args[1]],["1","2"])
+        self.assertEqual(stats["native_attempted"],1)
+    def test_legacy_wait_is_released_only_under_available_daily_policy(self):
+        row=event(1,"H","energy")
+        row["payload"].update(verification_retry_at=(m.now()+m.timedelta(hours=3)).isoformat(),verification_wait_reason="NATIVE_BUDGET_OR_QUOTA")
+        self.assertFalse(m.verification_due(row,{},m.now()))
+        self.assertTrue(m.verification_due(row,{},m.now(),True))
     def test_general_market_information_first_within_same_priority(self):
         rows=[event(1),event(2,"M","systemic")]
         self.assertEqual(sorted(rows,key=lambda r:m.verification_order(r,{},set()))[0]["event_key"],"2")
