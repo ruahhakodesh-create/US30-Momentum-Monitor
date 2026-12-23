@@ -47,6 +47,7 @@ class HourlyTests(unittest.TestCase):
         self.assertEqual(len(rows),30)
         self.assertNotIn("info",rows[0])
         self.assertEqual(rows[0]["eps"][0][1],2)
+        self.assertTrue(h.trusted_report({"payload":{"publisher":"Reuters","title":"Congress passes restrictions on chip exports","url":"https://news.google.com/rss/articles/test"}}))
         self.assertFalse(h.material_candidate({"payload":{"title":"Five stocks to buy right now"}}))
         self.assertTrue(h.material_candidate({"payload":{"title":"Congress passes restrictions on chip exports"}}))
         self.assertTrue(h.material_candidate({"payload":{"title":"Company announcement","source_type":"OFFICIAL"}}))
