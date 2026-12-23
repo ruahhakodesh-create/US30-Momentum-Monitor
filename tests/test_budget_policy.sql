@@ -122,15 +122,22 @@ select 'PASS cost-first budget policy' as result;
 
 truncate public.api_calls;
 \ir ../db/hourly_policy.sql
-do $$
+do $
+declare
+  trial_day date := (now() at time zone 'Europe/Warsaw')::date;
+  daily_cap numeric := case trial_day when date '2026-12-23' then 4.50 when date '2026-12-24' then 5.00 else 1.44 end;
+  lifetime_cap numeric := case when trial_day in (date '2026-12-23',date '2026-12-24') then 16.50 else 10 end;
 begin
-  if public.monitor_api_remaining()<>1.44 then raise exception 'Hourly global cap'; end if;
+  if public.monitor_api_remaining()<>daily_cap then raise exception 'Hourly global cap'; end if;
   if public.monitor_api_stage_remaining('hourly_analysis','gpt-6.2-sol')<>.75 then raise exception 'Hourly allowance'; end if;
   if public.monitor_reserve_api('verify','gpt-6-luna',.001) is not null then raise exception 'Paid research permitted'; end if;
   if public.monitor_reserve_api('hourly_analysis','gpt-6-luna',.001) is not null then raise exception 'Luna allowed'; end if;
   if public.monitor_reserve_api('hourly_analysis','gpt-6.2-sol',.751) is not null then raise exception 'Per-call limit'; end if;
   if public.monitor_reserve_api('hourly_analysis','gpt-6.2-sol',.02) is null then raise exception 'Hourly reservation refused'; end if;
   if public.monitor_reserve_api('hourly_analysis','gpt-6.2-sol',.001) is not null then raise exception 'Second hourly call allowed'; end if;
-  if public.monitor_api_remaining()<>1.42 then raise exception 'Hourly accounting'; end if;
-end $$;
-select 'PASS single hourly Sol and guarded budget' as result;
+  if public.monitor_api_remaining()<>daily_cap-.02 then raise exception 'Hourly accounting'; end if;
+  insert into public.api_calls(created_at,stage,model,reserve_usd,cost_usd)
+    values(now()-interval '2 days','analysis','gpt-6.2-sol',lifetime_cap-.27,lifetime_cap-.27);
+  if public.monitor_api_remaining()<>.25 then raise exception 'Hourly lifetime cap'; end if;
+end $;
+select 'PASS single hourly Sol and guarded date-dependent budget' as result;
