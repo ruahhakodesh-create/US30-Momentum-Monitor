@@ -1,13 +1,13 @@
 name: US30 collector
 on:
   schedule:
-    # Warsaw wall-clock time, including CET/CEST. Avoid the busy top of the hour.
-    - cron: '7 9-20 * * 1-5'
-      timezone: Europe/Warsaw
-    - cron: '30 8 * * 1-5'
-      timezone: Europe/Warsaw
-    - cron: '30 13 * * 1-5'
-      timezone: Europe/Warsaw
+    # Plain UTC expressions: cover CET and CEST; Python skips unused slots.
+    - cron: '37 7-19 * * 1-5'
+    - cron: '30 6,7 * * 1-5'
+    - cron: '30 11,12 * * 1-5'
+  push:
+    branches: [main]
+    paths: ['.github/workflows/collector.yml']
   # No workflow_dispatch: obsolete cron-job.org requests cannot launch this collector.
 permissions:
   contents: read
@@ -16,6 +16,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   collect:
+    if: github.event_name == 'schedule' || (github.event_name == 'push' && github.event.head_commit.message == 'Restore UTC US30 schedule and run free release check')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -24,11 +25,12 @@ jobs:
         id: mode
         env:
           SCHEDULE: ${{ github.event.schedule }}
+          EVENT: ${{ github.event_name }}
         run: |
           python3 - <<'PYCODE'
           import os
-          modes={"7 9-20 * * 1-5":"market","30 8 * * 1-5":"weights","30 13 * * 1-5":"daily"}
-          mode=modes[os.environ["SCHEDULE"]]
+          from monitor.schedule import mode_for
+          mode=mode_for(os.environ.get("SCHEDULE",""),os.environ["EVENT"])
           with open(os.environ["GITHUB_OUTPUT"],"a") as out:out.write("mode="+mode+"\n")
           PYCODE
       - name: Check hourly slot before setup
@@ -42,21 +44,21 @@ jobs:
           import datetime,json,os,urllib.request
           from zoneinfo import ZoneInfo
           t=datetime.datetime.now(ZoneInfo("Europe/Warsaw"))
-          allowed=True
-          if os.environ.get("MODE")=="market":
-              allowed=t.weekday()<5 and 9<=t.hour<21
-              if allowed:
-                  try:
-                      key=os.environ["SUPABASE_SECRET_KEY"]
-                      url=os.environ["SUPABASE_URL"].rstrip("/")+"/rest/v1/api_monitor_control?key=eq.hourly_cycle&select=payload"
-                      hdr={"apikey":key}
-                      if not key.startswith("sb_secret_"):hdr["Authorization"]="Bearer "+key
-                      r=urllib.request.urlopen(urllib.request.Request(url,headers=hdr),timeout=10)
-                      rows=json.load(r)
-                      allowed=not rows or rows[0]["payload"].get("slot")!=t.strftime("%Y-%m-%dT%H")
-                  except Exception:
-                      # Main collector repeats the authoritative DB guard.
-                      pass
+          from monitor.schedule import due
+          mode=os.environ["MODE"]
+          allowed=due(mode,t)
+          if mode=="market" and allowed:
+              try:
+                  key=os.environ["SUPABASE_SECRET_KEY"]
+                  url=os.environ["SUPABASE_URL"].rstrip("/")+"/rest/v1/api_monitor_control?key=eq.hourly_cycle&select=payload"
+                  hdr={"apikey":key}
+                  if not key.startswith("sb_secret_"):hdr["Authorization"]="Bearer "+key
+                  r=urllib.request.urlopen(urllib.request.Request(url,headers=hdr),timeout=10)
+                  rows=json.load(r)
+                  allowed=not rows or rows[0]["payload"].get("slot")!=t.strftime("%Y-%m-%dT%H")
+              except Exception:
+                  # Main collector repeats the authoritative DB guard.
+                  pass
           with open(os.environ["GITHUB_OUTPUT"],"a") as out:out.write("allowed="+str(allowed).lower()+"\n")
           PYCODE
       - uses: actions/setup-python@v5
@@ -77,4 +79,20 @@ jobs:
           BLS_API_KEY: ${{ secrets.BLS_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           MODE: ${{ steps.mode.outputs.mode }}
-        run: python -m monitor.run --mode "$MODE"
+          EVENT: ${{ github.event_name }}
+        run: |
+          python - <<'PYCODE'
+          import os,sys
+          from monitor.common import DB
+          from monitor.run import main
+          if os.environ["EVENT"]=="push":
+              # One-time proof of the free path, without paid generation.
+              from monitor import hourly_monitor as h, api_billing
+              room=float(DB().rpc("monitor_api_remaining"))
+              minimum=api_billing.reserve(h.MODEL,0,min(h.MAX_OUTPUT,h.INCREMENTAL_MAX_OUTPUT),uncached=True)
+              if room>=minimum:
+                  print("RELEASE_CHECK_SKIPPED_PAID_CAPACITY",flush=True)
+                  sys.exit(0)
+          sys.argv=["monitor.run","--mode",os.environ["MODE"]]
+          main()
+          PYCODE
