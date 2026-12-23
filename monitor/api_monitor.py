@@ -110,6 +110,9 @@ def api_request(db,model,stage,instructions,data,max_output,search_calls=0):
           "max_output_tokens":max_output,
           "reasoning":{"effort":"medium" if model==SOL else "low"},
           "text":{"format":{"type":"json_object"}}}
+    if stage=="materiality_gate":
+        body["text"]["format"]=materiality.response_format(
+            data["allowed_evidence_ids"],[r["id"] for r in data["unresolved_candidates"]])
     if search_calls:
         # Web search rejects forced JSON response format; require JSON in the prompt and validate locally.
         body.pop("text",None)
@@ -1395,6 +1398,8 @@ def materiality_gate(db,fund,prev,active,new,reviews,delta,fp,coverage):
                 "delta":fp if delta else None,"resolved":resolved})
     if old.get("input_hash")==key and old.get("verdict"):
         return old["verdict"],old,True
+    if old.get("input_hash")==key and old.get("validation_failure") and int(old.get("validation_attempts",0))>=2:
+        return None,old,True
     seed=bool(prev and prev.get("direction")=="NO_DATA" and not old and not inherited and blocker_rows)
     if prev and not new_keys and not delta and not resolved and not seed:
         return None,old,True
@@ -1427,14 +1432,24 @@ def materiality_gate(db,fund,prev,active,new,reviews,delta,fp,coverage):
         a["evidence_ids"]=[e_alias[k] for k in a.pop("event_keys",[]) or [] if k in e_alias]
     prompt=prompt.replace("blocking_keys","blocking_ids").replace("evidence_keys","evidence_ids")
     prompt+="\nUżywaj wyłącznie krótkich identyfikatorów E0, E1 itd. z allowed_evidence_ids oraz B0, B1 itd. z unresolved_candidates. Nie zwracaj tickerów, opisów ani identyfikatorów spoza tych list. Jeśli nie potrafisz przypisać konkretnego blokera do identyfikatora B, zwróć pustą listę blocking_ids. Dla NEW_EVIDENCE wybierz wyłącznie identyfikatory z eligible_evidence_ids."
+    prompt+="\nJeżeli lista dopuszczalnych identyfikatorów jest pusta, zwróć []; NO_ID jest wyłącznie techniczną wartością schematu, nie dowodem. Nie cytuj faktów kontekstowych spoza allowed_evidence_ids."
     result,_=api_request(db,LUNA,"materiality_gate",prompt,payload,1600)
-    verdict=materiality.decode_verdict(result,evidence_ids,blocker_ids,allowable,bool(resolved),bool(delta))
+    try:
+        verdict=materiality.decode_verdict(result,evidence_ids,blocker_ids,allowable,bool(resolved),bool(delta))
+        if verdict["action"]=="ANALYZE" and verdict["basis"]=="NEW_EVIDENCE" and not set(verdict["evidence_keys"]).issubset(set(eligible)):
+            raise RuntimeError("Materiality escalation without eligible new evidence")
+    except RuntimeError as exc:
+        # A bad reference is neither HOLD nor valid evidence. Preserve verified
+        # facts and retry at most once for this exact input, not every cycle.
+        state={"previous_id":previous_id,"input_hash":key,"held_keys":eligible,"blocking_keys":sorted(tracked),
+               "resolved_blockers":resolved,"validation_failure":str(exc),
+               "validation_attempts":(int(old.get("validation_attempts",0)) if old.get("input_hash")==key else 0)+1,"evaluated_at":stamp()}
+        set_control(db,"materiality_gate",state)
+        return None,state,False
     if verdict["discarded_blocker_ids"]:
         # Keep still-unresolved previously tracked blockers if the model
         # provided malformed optional references, without inventing new ones.
         verdict["blocking_keys"]=sorted(set(verdict["blocking_keys"])|(tracked&blocker_keys))
-    if verdict["action"]=="ANALYZE" and verdict["basis"]=="NEW_EVIDENCE" and not set(verdict["evidence_keys"]).issubset(set(eligible)):
-        raise RuntimeError("Materiality escalation without eligible new evidence")
     state={"previous_id":previous_id,"input_hash":key,"verdict":verdict,
            "held_keys":eligible,"blocking_keys":sorted(set(verdict["blocking_keys"])|({r["event_key"] for r in resolved} if verdict["action"]=="ANALYZE" else set())),
            "resolved_blockers":resolved if verdict["action"]=="ANALYZE" else [],"evaluated_at":stamp()}
@@ -1694,7 +1709,12 @@ def run_monitor(db,mode,collect=True):
                 set_control(db,"cost_first_schedule",{"slot":decision_slot(now()),"at":stamp()})
                 verdict,gstate,cached=materiality_gate(db,fund,prev,active,new,reviews,delta if material_delta else {},fp,coverage)
                 report["materiality_gate"]={**(verdict or {}),"cached":cached,"held_count":len(gstate.get("held_keys",[])),"resolved_count":len(gstate.get("resolved_blockers",[]))}
-                if not verdict or verdict["action"]=="HOLD":
+                if gstate.get("validation_failure"):
+                    report["analysis"]="MATERIALITY_RETRY_REQUIRED"
+                    report["materiality_validation_error"]=gstate["validation_failure"]
+                    report["materiality_validation_attempts"]=gstate.get("validation_attempts")
+                    status="PARTIAL"
+                elif not verdict or verdict["action"]=="HOLD":
                     if verdict:
                         mark_processed(db,[r["event_key"] for r in new])
                     report["analysis"]="MATERIALITY_HOLD"

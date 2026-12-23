@@ -80,3 +80,15 @@ def decode_verdict(result,evidence_ids,blocker_ids,allowed_evidence,allow_covera
     verdict["discarded_blocker_ids"]=len(raw_b)-len(blockers)
     verdict["discarded_hold_evidence_ids"]=len(invalid_e)
     return verdict
+
+
+def response_format(evidence_ids,blocker_ids):
+    """Constrain the model to identifiers that actually exist in this request."""
+    def ids(values):
+        return {"type":"array","items":{"type":"string","enum":list(dict.fromkeys(values)) or ["NO_ID"]}}
+    return {"type":"json_schema","name":"materiality_gate","strict":True,
+            "schema":{"type":"object","additionalProperties":False,
+                "properties":{"action":{"type":"string","enum":["ANALYZE","HOLD"]},
+                    "basis":{"type":"string","enum":["NEW_EVIDENCE","FUNDAMENTAL_CHANGE","BLOCKER_RESOLVED","NO_MATERIAL_CHANGE"]},
+                    "reason":{"type":"string"},"evidence_ids":ids(evidence_ids),"blocking_ids":ids(blocker_ids)},
+                "required":["action","basis","reason","evidence_ids","blocking_ids"]}}

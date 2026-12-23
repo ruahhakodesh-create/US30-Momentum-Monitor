@@ -203,6 +203,20 @@ class MaterialityTests(unittest.TestCase):
         self.assertEqual(verdict["discarded_blocker_ids"],2)
         with self.assertRaisesRegex(RuntimeError,"unsupported evidence ID"):
             materiality.decode_verdict({**raw,"evidence_ids":["E9"]},{"E0":"real-event"},{"B0":"real-blocker"},{"real-event"})
+    def test_provider_schema_only_allows_current_evidence(self):
+        fmt=materiality.response_format(["E2"],["B0"])
+        self.assertTrue(fmt["strict"])
+        self.assertEqual(fmt["schema"]["properties"]["evidence_ids"]["items"]["enum"],["E2"])
+        self.assertEqual(fmt["schema"]["properties"]["blocking_ids"]["items"]["enum"],["B0"])
+    def test_bad_escalation_is_not_hold_and_retries_only_twice(self):
+        raw={"action":"ANALYZE","basis":"NEW_EVIDENCE","reason":"Bad reference","evidence_ids":["E99"],"blocking_ids":[]}
+        with patch.object(m,"control",side_effect=lambda db,k:self.state.get(k)),patch.object(m,"set_control",side_effect=lambda db,k,v:self.state.update({k:v})),patch.object(m,"api_request",return_value=(raw,set())) as api:
+            for i in range(3):
+                verdict,state,cached=m.materiality_gate(self.db,self.fund,self.prev,[self.a],[self.a],[self.block],{},"fp",{})
+                self.assertIsNone(verdict)
+                self.assertEqual(state["held_keys"],["a"])
+                self.assertTrue(state["validation_failure"])
+            self.assertEqual(api.call_count,2)
     def test_hold_with_bad_optional_blocker_does_not_abort_pipeline(self):
         raw={"action":"HOLD","basis":"NO_MATERIAL_CHANGE","reason":"No material change","evidence_ids":[],"blocking_ids":["not-present"]}
         verdict=materiality.decode_verdict(raw,{}, {},set())

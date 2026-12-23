@@ -202,6 +202,7 @@ function makeView(data){
     status='Błąd systemu';statusTone='red';notice='Błąd ostatniego wykonania. Nie traktuj zapisanej oceny jako aktualnej.';noticeTone='red';
   }else if(run?.status==='BUDGET_LIMIT'||run?.budgetDeferred){status='Ograniczenie budżetu';statusTone='red';notice='Nie wszystkie informacje zostały zweryfikowane z powodu limitu API.';noticeTone='red'}
   else if(stale){status='Brak świeżego sprawdzenia';notice='Ostatnie sprawdzenie jest starsze niż 45 minut.'}
+  else if(run?.analysis==='MATERIALITY_RETRY_REQUIRED'){status='Ocena wymaga ponowienia';notice='Zweryfikowane fakty zostały zachowane. Odpowiedź AI nie przeszła kontroli odwołań.'}
   else if(run?.analysis==='WAITING_HOURLY_DECISION'){status='Czeka na kontrolę godzinową';notice='Nowe zweryfikowane fakty czekają na ocenę. Priorytetowe zdarzenia są analizowane bez czekania na godzinę.'}
   else if(run?.researchDeferred){status='Weryfikacja ograniczona';notice='Część informacji czeka na weryfikację. Limit wyszukiwania nie oznacza wyczerpania całego budżetu.'}
   else if(run?.status==='BACKLOG'){status='Weryfikacja w toku'}
@@ -210,7 +211,7 @@ function makeView(data){
   else if(run?.status==='OK'){status='Monitoring działa';statusTone='green'}
   else if(run){status='Sprawdzanie danych'}
   const invalid=!run||paused||stale||run.status==='PAUSED'||run.analysis==='WAITING_HOURLY_DECISION'||statusTone==='red'||suspended;
-  const researchCritical=!!run?.researchDeferred&&(Number(run?.highPriority)>0||Number(run?.unreviewed)>0||Number(run?.selectionPending)>0);
+  const researchCritical=run?.analysis==='MATERIALITY_RETRY_REQUIRED'||!!run?.researchDeferred&&(Number(run?.highPriority)>0||Number(run?.unreviewed)>0||Number(run?.selectionPending)>0);
   const confirmed=hasContext&&!invalid&&!researchCritical&&['UP','DOWN'].includes(effective)&&c.confirmed_direction===effective;
   const active=confirmed?effective:null;
   const verdict=hasContext?verdicts[c.state]:['Nieustalone','Brak aktualnego kontekstu kierunkowego.','gray'];
