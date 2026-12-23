@@ -19,13 +19,43 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Check hourly slot before setup
+        id: slot
+        env:
+          MODE: ${{ inputs.mode }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          python3 - <<'PYCODE'
+          import datetime,json,os,urllib.request
+          from zoneinfo import ZoneInfo
+          t=datetime.datetime.now(ZoneInfo("Europe/Warsaw"))
+          allowed=True
+          if os.environ.get("MODE")=="market":
+              allowed=t.weekday()<5 and 9<=t.hour<21
+              if allowed:
+                  try:
+                      key=os.environ["SUPABASE_SECRET_KEY"]
+                      url=os.environ["SUPABASE_URL"].rstrip("/")+"/rest/v1/api_monitor_control?key=eq.hourly_cycle&select=payload"
+                      hdr={"apikey":key}
+                      if not key.startswith("sb_secret_"):hdr["Authorization"]="Bearer "+key
+                      r=urllib.request.urlopen(urllib.request.Request(url,headers=hdr),timeout=10)
+                      rows=json.load(r)
+                      allowed=not rows or rows[0]["payload"].get("slot")!=t.strftime("%Y-%m-%dT%H")
+                  except Exception:
+                      # Main collector repeats the authoritative DB guard.
+                      pass
+          with open(os.environ["GITHUB_OUTPUT"],"a") as out:out.write("allowed="+str(allowed).lower()+"\n")
+          PYCODE
       - uses: actions/setup-python@v5
+        if: steps.slot.outputs.allowed == 'true'
         with:
           python-version: '3.12'
           cache: pip
       - run: python -m pip install -r requirements.txt
-      - run: python -m unittest discover -s tests -v
+        if: steps.slot.outputs.allowed == 'true'
       - name: Run collector
+        if: steps.slot.outputs.allowed == 'true'
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
@@ -33,7 +63,6 @@ jobs:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
           FMP_API_KEY: ${{ secrets.FMP_API_KEY }}
           BLS_API_KEY: ${{ secrets.BLS_API_KEY }}
-          EXA_API_KEY: ${{ secrets.EXA_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           MODE: ${{ inputs.mode }}
         run: python -m monitor.run --mode "$MODE"

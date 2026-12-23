@@ -101,7 +101,7 @@ def count_analysis_input(body):
         print("TOKEN_COUNT_UNAVAILABLE",type(exc).__name__,flush=True)
     return None
 
-def api_request(db,model,stage,instructions,data,max_output,search_calls=0):
+def api_request(db,model,stage,instructions,data,max_output,search_calls=0,response_schema=None):
     # Also guard every paid subcall, including formatting, when a cycle crosses 21:00.
     analysis_window.require_open(now())
     # Reserve conservatively before every paid call. Ambiguous failures retain reservation.
@@ -110,6 +110,8 @@ def api_request(db,model,stage,instructions,data,max_output,search_calls=0):
           "max_output_tokens":max_output,
           "reasoning":{"effort":"medium" if model==SOL else "low"},
           "text":{"format":{"type":"json_object"}}}
+    if response_schema is not None:
+        body["text"]["format"]=response_schema
     if stage=="materiality_gate":
         body["text"]["format"]=materiality.response_format(
             data["allowed_evidence_ids"],[r["id"] for r in data["unresolved_candidates"]])
@@ -127,7 +129,7 @@ def api_request(db,model,stage,instructions,data,max_output,search_calls=0):
     count_method="byte_bound"
     # Small triage retries also need exact counting: the shared verified
     # context can dominate the byte estimate even for a single headline.
-    if not search_calls and ((model==SOL and stage=="analysis") or (model==LUNA and stage in ("triage","analysis_incremental","verify_exa"))):
+    if not search_calls and ((model==SOL and stage=="analysis") or (model==LUNA and stage in ("triage","analysis_incremental","verify_exa","hourly_analysis"))):
         # The deployed count endpoint requires typed input messages rather
         # than the string shorthand. Use identical input in both requests.
         body["input"]=[{"type":"message","role":"user","content":[{"type":"input_text","text":body["input"]}]}]

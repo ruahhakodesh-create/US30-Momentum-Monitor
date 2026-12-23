@@ -120,14 +120,14 @@ a:focus-visible,summary:focus-visible{outline:2px solid var(--green);outline-off
   <article class="card monitor-card">
     <div class="wide"><span class="overline">Stan monitorowania</span><div class="status-line" id="monitorStatus" data-tone="gray" style="margin-top:6px"><span class="status-dot" aria-hidden="true"></span><span id="monitorValue" class="status-value">Oczekiwanie</span></div></div>
     <div><div class="fresh-label">Dostępne kanały spółek</div><div id="coverageValue" class="small-value">—</div><div id="coverageNote" class="status-detail">—</div></div>
-    <div><div class="fresh-label">Oczekujące informacje</div><div id="queueValue" class="small-value">—</div><div id="queueNote" class="status-detail">—</div></div>
+    <div><div class="fresh-label" id="packetLabel">Informacje w paczce</div><div id="queueValue" class="small-value">—</div><div id="queueNote" class="status-detail">—</div></div>
     <p id="monitorNote" class="wide status-detail" hidden></p>
   </article>
 </section>
 <section class="freshness" aria-label="Aktualność danych">
   <div><div class="fresh-label">Ostatnie sprawdzenie</div><div class="fresh-value" id="checkedAt">—</div></div>
   <div><div class="fresh-label">Ostatnia pełna analiza AI</div><div class="fresh-value" id="analysisAt">—</div></div>
-  <div><div class="fresh-label">Godziny analiz</div><div class="fresh-value">Pn–pt 09:00–21:00 PL</div><div id="weightDate" class="status-detail">Wagi: —</div></div>
+  <div><div class="fresh-label">Godziny analiz</div><div class="fresh-value">Pn–pt 09:00–21:00 PL · co godzinę</div><div id="weightDate" class="status-detail">Wagi: —</div></div>
 </section>
 <section class="section" id="analysisSection" hidden>
   <h2>Ostatnia analiza informacyjna</h2>
@@ -195,13 +195,13 @@ function makeView(data){
   const outside=local&&(['Sat','Sun'].includes(local.weekday)||Number(local.hour)<9||Number(local.hour)>=21);
   const paused=run?.analysis==='OUTSIDE_ANALYSIS_WINDOW'||outside;
   // Existing dashboard freshness rule, not an analytical or trading threshold.
-  const stale=checked!==null&&server!==null&&server-checked>45*60000;
+  const stale=checked!==null&&server!==null&&server-checked>(run?.architecture==='hourly_information_v1'?85:45)*60000;
   let status='Oczekiwanie',statusTone='gray',notice='',noticeTone='gray';
   if(paused){status='Poza godzinami analiz';notice='Analizy są wstrzymane poza pn–pt 09:00–21:00 PL. Widoczne informacje pochodzą z wcześniejszej oceny.'}
   else if(run?.status==='ERROR'||data?.collector?.status==='FAILED'&&(!run||validDate(data.collector.captured_at)>=checked)){
     status='Błąd systemu';statusTone='red';notice='Błąd ostatniego wykonania. Nie traktuj zapisanej oceny jako aktualnej.';noticeTone='red';
   }else if(run?.status==='BUDGET_LIMIT'||run?.budgetDeferred){status='Ograniczenie budżetu';statusTone='red';notice='Nie wszystkie informacje zostały zweryfikowane z powodu limitu API.';noticeTone='red'}
-  else if(stale){status='Brak świeżego sprawdzenia';notice='Ostatnie sprawdzenie jest starsze niż 45 minut.'}
+  else if(stale){status='Brak świeżego sprawdzenia';notice='Ostatnie sprawdzenie przekroczyło planowany cykl.'}
   else if(run?.analysis==='MATERIALITY_RETRY_REQUIRED'){status='Ocena wymaga ponowienia';notice='Zweryfikowane fakty zostały zachowane. Odpowiedź AI nie przeszła kontroli odwołań.'}
   else if(run?.analysis==='WAITING_HOURLY_DECISION'){status='Czeka na kontrolę godzinową';notice='Nowe zweryfikowane fakty czekają na ocenę. Priorytetowe zdarzenia są analizowane bez czekania na godzinę.'}
   else if(run?.researchDeferred){status='Weryfikacja ograniczona';notice='Część informacji czeka na weryfikację. Limit wyszukiwania nie oznacza wyczerpania całego budżetu.'}
@@ -211,7 +211,7 @@ function makeView(data){
   else if(run?.status==='OK'){status='Monitoring działa';statusTone='green'}
   else if(run){status='Sprawdzanie danych'}
   const invalid=!run||paused||stale||run.status==='PAUSED'||run.analysis==='WAITING_HOURLY_DECISION'||statusTone==='red'||suspended;
-  const researchCritical=run?.analysis==='MATERIALITY_RETRY_REQUIRED'||!!run?.researchDeferred&&(Number(run?.highPriority)>0||Number(run?.unreviewed)>0||Number(run?.selectionPending)>0);
+  const researchCritical=run?.analysis==='NO_SOURCE_DATA'||run?.analysis==='MATERIALITY_RETRY_REQUIRED'||!!run?.researchDeferred&&(Number(run?.highPriority)>0||Number(run?.unreviewed)>0||Number(run?.selectionPending)>0);
   const confirmed=hasContext&&!invalid&&!researchCritical&&['UP','DOWN'].includes(effective)&&c.confirmed_direction===effective;
   const active=confirmed?effective:null;
   const verdict=hasContext?verdicts[c.state]:['Nieustalone','Brak aktualnego kontekstu kierunkowego.','gray'];
@@ -233,12 +233,13 @@ function makeView(data){
   const selection=nonnegative(run?.selectionPending),watchCount=nonnegative(run?.watchCount);
   const awaitingScreen=queueN===null?null:queueN+(selection??0);
   const groups=nonnegative(run?.pendingGroups),quotaWait=nonnegative(run?.quotaWait);
-  const queueValue=awaitingScreen!==null&&queueP!==null?number.format(awaitingScreen+(groups??queueP)):'—';
+  const hourly=run?.architecture==='hourly_information_v1';
+  const queueValue=hourly&&run.packetDocuments!==null?number.format(run.packetDocuments):awaitingScreen!==null&&queueP!==null?number.format(awaitingScreen+(groups??queueP)):'—';
   const unconfirmed=nonnegative(run?.unverified);
-  const queueNote=queueN!==null&&queueP!==null?number.format(awaitingScreen)+' do selekcji · '+number.format(groups??queueP)+' do weryfikacji'+(groups!==null&&groups!==queueP?' ('+number.format(queueP)+' nagłówków)':'')+(quotaWait?' · '+number.format(quotaWait)+' czeka na limit wyszukiwania':'')+(watchCount!==null?' · '+number.format(watchCount)+' obserwowanych':'')+(unconfirmed!==null?' · '+number.format(unconfirmed)+' niepotwierdzonych':''):'Brak aktualnego pomiaru';
+  const queueNote=hourly?number.format(run.packetHeadlines??0)+' samych nagłówków (nie są dowodami)'+(run.packetOmitted?' · '+number.format(run.packetOmitted)+' poza paczką':''):queueN!==null&&queueP!==null?number.format(awaitingScreen)+' do selekcji · '+number.format(groups??queueP)+' do weryfikacji'+(groups!==null&&groups!==queueP?' ('+number.format(queueP)+' nagłówków)':'')+(quotaWait?' · '+number.format(quotaWait)+' czeka na limit wyszukiwania':'')+(watchCount!==null?' · '+number.format(watchCount)+' obserwowanych':'')+(unconfirmed!==null?' · '+number.format(unconfirmed)+' niepotwierdzonych':''):'Brak aktualnego pomiaru';
   const coverageValue=coverage&&nonnegative(coverage.covered_count)!==null&&coverage.covered_count<=30?coverage.covered_count+'/30':'—';
   const coverageNote=coverage?.source_gap_tickers?.length?'Luki: '+coverage.source_gap_tickers.join(', '):coverageValue!=='—'?'Pokrycie kanałów, nie kompletność wiadomości':'Brak aktualnego pomiaru';
-  const materialityNote=run?.analysis==='MATERIALITY_HOLD'?(run.materiality?.reason||'Nie stwierdzono materialnej zmiany.'):
+  const materialityNote=run?.analysis==='UNCHANGED_PACKET'?'Paczka bez zmian — nie wywołano AI.':run?.analysis==='NO_SOURCE_DATA'?'Brak danych źródłowych — nie wywołano AI.':run?.analysis==='MATERIALITY_HOLD'?(run.materiality?.reason||'Nie stwierdzono materialnej zmiany.'):
     run?.analysis==='NO_NEW_MATERIAL_INFORMATION'?'W ostatnim sprawdzeniu nie wykryto nowej materialnej, zweryfikowanej informacji.':
     run?.analysis==='MATERIALITY_SOL_RETRY_LIMIT'?'Wstrzymano ponowienia tej samej analizy po dwóch błędach.':'';
   return{
@@ -256,7 +257,7 @@ function makeView(data){
     impulseValue,impulseTone:invalid?'gray':tone(active),impulseNote,
     moveText,moveTone:tone(moveDir),
     quote:q,quoteTime:q==='—'?'Brak notowania':formatDate(quote.bar_end)+(quote.status==='OK'?' · '+quote.symbol+' · możliwe opóźnienie':' · status: '+(quote.status||'nieustalony')),
-    status,statusTone,notice,noticeTone,coverageValue,coverageNote,queueValue,queueNote,materialityNote,
+    status,statusTone,notice,noticeTone,coverageValue,coverageNote,queueLabel:hourly?'Dokumenty źródłowe':'Oczekujące informacje',queueValue,queueNote,materialityNote,
     checkedAt:formatDate(run?.at),analysisAt:formatDate(c?.analysis_at||latest?.analysisAsOf||latest?.asof),
     weightDate:/^\d{4}-\d{2}-\d{2}/.test(run?.weightDate||'')?'Wagi: zamknięcie '+run.weightDate.slice(8,10)+'.'+run.weightDate.slice(5,7)+'.'+run.weightDate.slice(0,4):'Wagi: —',
     latest,macro:data?.macro?.upcoming?.[0]||null,serverTime:formatDate(data?.serverTime)
@@ -275,7 +276,7 @@ function render(data){
   setText('impulseValue',v.impulseValue);setText('impulseNote',v.impulseNote);setTone('impulseCard',v.impulseTone);
   setText('monitorValue',v.status);setTone('monitorStatus',v.statusTone);
   setText('coverageValue',v.coverageValue);setText('coverageNote',v.coverageNote);
-  setText('queueValue',v.queueValue);setText('queueNote',v.queueNote);
+  setText('packetLabel',v.queueLabel);setText('queueValue',v.queueValue);setText('queueNote',v.queueNote);
   setText('monitorNote',v.materialityNote);$('monitorNote').hidden=!v.materialityNote;
   setText('checkedAt',v.checkedAt);setText('analysisAt',v.analysisAt);setText('weightDate',v.weightDate);
   setText('notice',v.notice);setTone('notice',v.noticeTone);$('notice').hidden=!v.notice;

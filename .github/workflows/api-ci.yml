@@ -1,12 +1,13 @@
 name: US30 API code tests
 on:
   push:
-    branches: [main, impact-reaction-v2, budget-policy-v3, multi-channel-coverage, warsaw-analysis-window, two-horizon-context, dashboard-panel-v1, analysis-reference-fix, api-token-budget-fix, signal-and-cost-fix, official-policy-priority, verification-packets, session-selection-v2, small-triage-exact, cost-first-schedule-v3, morning-weights-queue-v4, unblock-research-v5, materiality-ids-v6]
+    branches: [main, impact-reaction-v2, budget-policy-v3, multi-channel-coverage, warsaw-analysis-window, two-horizon-context, dashboard-panel-v1, analysis-reference-fix, api-token-budget-fix, signal-and-cost-fix, official-policy-priority, verification-packets, session-selection-v2, small-triage-exact, cost-first-schedule-v3, morning-weights-queue-v4, unblock-research-v5, materiality-ids-v6, hourly-simple-v7]
     paths:
       - 'monitor/**'
       - 'tests/**'
       - 'dashboard/**'
       - 'db/**'
+      - '.github/workflows/collector.yml'
       - '.github/workflows/api-ci.yml'
   workflow_dispatch:
 permissions:
@@ -61,6 +62,23 @@ jobs:
           snapshot=w.fetch(roster,now())
           assert w.valid_weights(snapshot,roster)
           print("LIVE_CLOSING_PRICE_CHECK",snapshot["price_date"],len(snapshot["weights"]),round(sum(snapshot["weights"].values()),8),flush=True)
+          PYCODE
+      - name: Check hourly packet on actual sources (no inference or search API)
+        if: github.ref == 'refs/heads/hourly-simple-v7'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: |
+          python - <<'PYCODE'
+          from monitor.common import DB,now
+          from monitor import hourly_monitor as h
+          from monitor import api_monitor as m
+          db=DB();f=m.get_fundamentals(db)
+          assert f and len(f["rows"])==30
+          docs,headlines,omitted,total=h.original_packet(db,f,now())
+          assert all(d["url"].startswith("https://") and d["text"] for d in docs)
+          print("LIVE_HOURLY_PACKET",len(f["rows"]),len(docs),len(headlines),omitted,total,flush=True)
           PYCODE
       - name: Check Exa credential presence (no API calls)
         env:

@@ -17,21 +17,15 @@ jobs:
           python-version: '3.12'
           cache: pip
       - run: python -m pip install -r requirements.txt
-      - name: Capture and analyze official release, if due
+      - name: Capture official release for diagnostics only
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
           python - <<'PY'
           from monitor.common import DB
           from monitor.macro_watch import watch
-          from monitor.api_monitor import run_monitor
           db=DB()
-          r=watch(db)
+          r=watch(db,wait=False)
           print("MACRO_WATCH",r,flush=True)
-          if r.get("events"):
-              status,report=run_monitor(db,"fast",collect=False)
-              print("FAST_ANALYSIS",status,report.get("analysis"),flush=True)
-              if status=="ERROR":raise SystemExit(1)
           PY

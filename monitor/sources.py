@@ -474,7 +474,7 @@ def official_direct_evidence(row):
     p=row["payload"];feed=p.get("feed") or "";u=p.get("url")
     if p.get("source_type")!="OFFICIAL" or not https_url(u):return []
     if feed.startswith("ir_"):base=IR.get(feed[3:])
-    else:base=PRIMARY_FEEDS.get(feed) or OFFICIAL_LISTINGS.get(feed)
+    else:base=PRIMARY_FEEDS.get(feed) or OFFICIAL_LISTINGS.get(feed) or {"fed":"https://www.federalreserve.gov/feeds/press_all.xml","bls":"https://www.bls.gov/feed/bls_latest.rss","census_indicators":"https://www.census.gov/economic-indicators/indicator.xml"}.get(feed)
     if not base:return []
     allowed=same_host(u,base) or (feed.startswith("ir_") and bool(IR_RSS.get(feed[3:])) and same_host(u,IR_RSS[feed[3:]]))
     if feed=="official_bea":allowed=(urlsplit(u).hostname or "") in ("www.bea.gov","bea.gov","apps.bea.gov")
@@ -522,7 +522,7 @@ PUBLIC_PUBLISHERS={"reuters.com","apnews.com","cnbc.com","investing.com","financ
 
 def publisher_direct_evidence(row,at=None):
     p=row.get("payload") or {};url=p.get("url")
-    if not str(p.get("theme") or "").startswith("company_") or not https_url(url):return []
+    if not https_url(url):return []
     at=at or now()
     try:
         host=(urlsplit(url).hostname or "").lower().removeprefix("www.")

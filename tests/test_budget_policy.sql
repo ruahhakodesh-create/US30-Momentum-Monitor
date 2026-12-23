@@ -119,3 +119,18 @@ begin
   if public.monitor_api_remaining()>.05 then raise exception 'Lifetime cap'; end if;
 end $$;
 select 'PASS cost-first budget policy' as result;
+
+truncate public.api_calls;
+\ir ../db/hourly_policy.sql
+do $$
+begin
+  if public.monitor_api_remaining()<>.30 then raise exception 'Hourly global cap'; end if;
+  if public.monitor_api_stage_remaining('hourly_analysis','gpt-6-luna')<>.03 then raise exception 'Hourly allowance'; end if;
+  if public.monitor_reserve_api('verify','gpt-6-luna',.001) is not null then raise exception 'Paid research permitted'; end if;
+  if public.monitor_reserve_api('hourly_analysis','gpt-6.2-sol',.001) is not null then raise exception 'Sol allowed'; end if;
+  if public.monitor_reserve_api('hourly_analysis','gpt-6-luna',.031) is not null then raise exception 'Per-call limit'; end if;
+  if public.monitor_reserve_api('hourly_analysis','gpt-6-luna',.02) is null then raise exception 'Hourly reservation refused'; end if;
+  if public.monitor_reserve_api('hourly_analysis','gpt-6-luna',.001) is not null then raise exception 'Second hourly call allowed'; end if;
+  if public.monitor_api_remaining()<>.28 then raise exception 'Hourly accounting'; end if;
+end $$;
+select 'PASS single hourly Luna and 30 cent cap' as result;
