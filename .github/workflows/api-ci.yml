@@ -75,7 +75,7 @@ jobs:
           from monitor.common import DB,now
           from monitor import hourly_monitor as h
           from monitor import api_monitor as m
-          db=DB();f=m.get_fundamentals(db)
+          db=DB();f=m.get_fundamentals(db,complete=True)
           assert f and len(f["rows"])==30
           docs,headlines,omitted,total=h.original_packet(db,f,now())
           assert all(d["url"].startswith("https://") and d["text"] for d in docs)
@@ -90,7 +90,8 @@ jobs:
           assert n and n>0
           reserve=api_billing.reserve(h.MODEL,n,h.MAX_OUTPUT)
           print("LIVE_COMPACT_PACKET",len(json.dumps(data,ensure_ascii=False,separators=(",",":")).encode()),"EXACT_TOKENS",n,"RESERVE",reserve,flush=True)
-          assert reserve<=.12, "Packet exceeds agreed per-call reserve"
+          assert omitted==0, "No captured material may be omitted"
+          print("LIVE_SOURCE_COVERAGE",sum(d.get("source_kind")=="ORIGINAL_TEXT" for d in docs),sum(d.get("source_kind")=="SOURCE_EXTRACT" for d in docs),sum(d.get("source_kind")=="PUBLISHER_HEADLINE" for d in docs),len(headlines),flush=True)
           PYCODE
       - name: Check Exa credential presence (no API calls)
         env:

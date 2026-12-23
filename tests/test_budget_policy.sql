@@ -125,10 +125,10 @@ truncate public.api_calls;
 do $$
 begin
   if public.monitor_api_remaining()<>1.44 then raise exception 'Hourly global cap'; end if;
-  if public.monitor_api_stage_remaining('hourly_analysis','gpt-6.2-sol')<>.12 then raise exception 'Hourly allowance'; end if;
+  if public.monitor_api_stage_remaining('hourly_analysis','gpt-6.2-sol')<>.75 then raise exception 'Hourly allowance'; end if;
   if public.monitor_reserve_api('verify','gpt-6-luna',.001) is not null then raise exception 'Paid research permitted'; end if;
   if public.monitor_reserve_api('hourly_analysis','gpt-6-luna',.001) is not null then raise exception 'Luna allowed'; end if;
-  if public.monitor_reserve_api('hourly_analysis','gpt-6.2-sol',.121) is not null then raise exception 'Per-call limit'; end if;
+  if public.monitor_reserve_api('hourly_analysis','gpt-6.2-sol',.751) is not null then raise exception 'Per-call limit'; end if;
   if public.monitor_reserve_api('hourly_analysis','gpt-6.2-sol',.02) is null then raise exception 'Hourly reservation refused'; end if;
   if public.monitor_reserve_api('hourly_analysis','gpt-6.2-sol',.001) is not null then raise exception 'Second hourly call allowed'; end if;
   if public.monitor_api_remaining()<>1.42 then raise exception 'Hourly accounting'; end if;

@@ -137,8 +137,8 @@ def event(name,title,url,pub,at,snippet="",official=False,theme=None,publisher=N
     value,precision,index=pub
     if index<at-timedelta(days=3) or index>at+timedelta(minutes=2):return None
     return {"id":hashlib.sha256(url.encode()).hexdigest(),"first_seen":at.isoformat(),"published_at":index.isoformat(),
-       "payload":{"title":str(title)[:300],"url":url,"publisher":publisher or name,"theme":theme or name,
-       "snippet":str(snippet or "")[:350],"source_type":"OFFICIAL" if official else "DISCOVERY_VERIFY_ORIGINAL",
+       "payload":{"title":str(title),"url":url,"publisher":publisher or name,"theme":theme or name,
+       "snippet":str(snippet or ""),"source_type":"OFFICIAL" if official else "DISCOVERY_VERIFY_ORIGINAL",
        "feed":name,"publication_time":value,"publication_precision":precision}}
 
 def metrics(rows,meta,at):
@@ -466,7 +466,7 @@ def macro_context(db):
             "official_release_schedule":official.get("entries",[]),"official_schedule_health":official.get("health",{}),
             "note":"Only a pre_release_estimate with observation strictly before the release is a stored expectation; vendor actual requires official verification. Schedule alone is not consensus."}
 
-def official_direct_evidence(row):
+def official_direct_evidence(row,full=False):
     """Fetch the original document only from a configured official hostname.
     Exact source date is preserved; do not use an inferred time of day.
     A listing headline or snippet alone cannot verify a release.
@@ -509,6 +509,7 @@ def official_direct_evidence(row):
             excerpt=text if len(text)<=10000 else (text[:2500]+"\n"+"\n".join(operative))[:10000]
         else:
             excerpt=(text[:4500]+"\n"+"\n".join(ranked[:10]))[:10000]
+        if full:excerpt=" ".join(body.stripped_strings)
         pub=p.get("publication_time")
         precision=p.get("publication_precision")
         if not pub or precision not in ("DATE","TIMESTAMP"):return []
@@ -518,9 +519,9 @@ def official_direct_evidence(row):
 
 # Direct retrieval of known original, publicly accessible company articles.
 # No arbitrary URL fetching, no paywall bypass, no Google redirect traversal.
-PUBLIC_PUBLISHERS={"reuters.com","apnews.com","cnbc.com","investing.com","finance.yahoo.com"}
+PUBLIC_PUBLISHERS={"reuters.com","apnews.com","cnbc.com","investing.com","finance.yahoo.com","uk.finance.yahoo.com","ca.finance.yahoo.com","au.finance.yahoo.com","sg.finance.yahoo.com"}
 
-def publisher_direct_evidence(row,at=None):
+def publisher_direct_evidence(row,at=None,full=False):
     p=row.get("payload") or {};url=p.get("url")
     if not https_url(url):return []
     at=at or now()
@@ -569,7 +570,8 @@ def publisher_direct_evidence(row,at=None):
         if len(text)<250:return []
         # The source's actual metadata is included as an attributable date
         # fragment; not an invented publication time from the RSS headline.
-        excerpt=("Publication date in original article metadata: "+pub[0]+"\n"+text)[:4000]
+        excerpt=("Publication date in original article metadata: "+pub[0]+"\n"+(" ".join(article.stripped_strings) if full else text))
+        if not full:excerpt=excerpt[:4000]
         return [{"url":url,"title":title,"provider_publication":pub[0],"provider_precision":pub[1],
                  "excerpt":excerpt,"origin":"DIRECT_PUBLISHER"}]
     except (requests.RequestException,ValueError,TypeError,AttributeError):return []

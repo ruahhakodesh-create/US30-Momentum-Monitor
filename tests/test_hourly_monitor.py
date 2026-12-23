@@ -41,14 +41,31 @@ class HourlyTests(unittest.TestCase):
         form=h.schema(self.roster,self.docs,[])
         self.assertTrue(form["strict"])
         self.assertEqual(form["schema"]["properties"]["rows"]["required"],self.roster)
-        self.assertEqual(form["schema"]["$defs"]["row"]["properties"]["evidence"]["items"]["enum"],["D0"])
-    def test_compact_packet_and_material_title_selection(self):
-        rows=h.fundamentals(self.fund)
-        self.assertEqual(len(rows),30)
-        self.assertNotIn("info",rows[0])
-        self.assertEqual(rows[0]["eps"][0][1],2)
-        self.assertTrue(h.trusted_report({"payload":{"publisher":"Reuters","title":"Congress passes restrictions on chip exports","url":"https://news.google.com/rss/articles/test"}}))
-        self.assertFalse(h.material_candidate({"payload":{"title":"Five stocks to buy right now"}}))
+        self.assertEqual(form["schema"]["$defs"]["row"]["properties"]["evidence"]["items"]["type"],"string")
+    def test_complete_packet_does_not_filter_titles_or_financial_fields(self):
+        pack=h.fundamentals(self.fund)
+        self.assertEqual(len(pack["rows"]),30)
+        self.assertEqual(pack["rows"][0]["eps_trend"][0], [2])
+        self.assertTrue(h.material_candidate({"payload":{"title":"Five stocks to buy right now"}}))
         self.assertTrue(h.material_candidate({"payload":{"title":"Congress passes restrictions on chip exports"}}))
-        self.assertTrue(h.material_candidate({"payload":{"title":"Company announcement","source_type":"OFFICIAL"}}))
+        self.assertTrue(h.trusted_report({"payload":{"publisher":"Reuters","title":"Congress passes restrictions on chip exports","url":"https://news.google.com/rss/articles/test"}}))
+        row={"id":"a","published_at":self.at.isoformat(),"payload":{"title":"A new event without keywords","publisher":"Reuters","url":"https://example.com/a","snippet":"Details from the source","theme":"a"}}
+        duplicate={**row,"id":"b","payload":{**row["payload"],"theme":"b"}}
+        other={**row,"id":"c","payload":{**row["payload"],"publisher":"AP News"}}
+        self.assertEqual(len(h.sorted_rows([row,duplicate,other])),2)
+        self.assertEqual(sorted(len(r["aliases"]) for r in h.sorted_rows([row,duplicate,other])),[1,2])
+    def test_all_new_and_changed_information_reaches_model(self):
+        d={**self.docs[0],"aliases":[]}
+        head={"id":"H1","title":"Anything from a source","url":"https://example.com/head","aliases":[]}
+        data={"session_start":self.at.isoformat(),"companies":{"rows":[{"ticker":t,"weight":1/30} for t in self.roster]},"documents":[d],"headline_only":[head]}
+        full,ds,hs,cur,n=h.incremental_packet(data,[d],[head],None,{})
+        self.assertEqual(full,data);self.assertEqual(n,0)
+        cur["id"]="old"
+        prior={"id":"old","asof":self.at.isoformat(),"direction":"NO_DATA","risk":"HIGH","headline":"Test","reason":"Test","evidence":{"assessments":[{"ticker":t} for t in self.roster],"active_events":[{"event_key":d["key"]}]}}
+        fresh={**head,"id":"H2","title":"New source report"}
+        pack,ds,hs,cur,n=h.incremental_packet(data,[d],[head,fresh],prior,cur)
+        self.assertEqual(ds,[d]);self.assertEqual(hs,[fresh]);self.assertEqual(n,1)
+        self.assertTrue(pack["companies"]["unchanged"])
+        full,ds,hs,cur,n=h.incremental_packet(data,[d],[head,fresh],prior,{**cur,"id":"old"},True)
+        self.assertEqual(hs,[head,fresh]);self.assertEqual(n,0)
 if __name__=="__main__":unittest.main()

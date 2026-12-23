@@ -247,7 +247,7 @@ def api_check():
         if not r.ok:raise RuntimeError("Model access check HTTP "+str(r.status_code))
     return {"models":[LUNA,SOL],"paid_calls":0}
 
-def get_fundamentals(db):
+def get_fundamentals(db,complete=False):
     ctx=latest(db,"daily_context","day.desc")
     if not ctx:return None
     rows=db.get("fundamental_daily",{"day":"eq."+ctx["day"],"select":"ticker,payload,captured_at","order":"ticker.asc","limit":"31"})
@@ -259,12 +259,12 @@ def get_fundamentals(db):
         p=r["payload"]; d={"ticker":r["ticker"],"weight":p.get("approx_index_weight"),"weight_at":p.get("weight_price_at"),"errors":p.get("errors",{})}
         for k in FUND_KEYS:
             v=p.get(k)
-            if k=="info" and isinstance(v,dict):v={a:v.get(a) for a in INFO_KEYS}
-            if k=="price_targets" and isinstance(v,dict):v={a:v.get(a) for a in ("mean","median","high","low")}
-            if k in ("eps_trend","eps_revisions","earnings_estimate","revenue_estimate") and isinstance(v,list):
+            if k=="info" and isinstance(v,dict) and not complete:v={a:v.get(a) for a in INFO_KEYS}
+            if k=="price_targets" and isinstance(v,dict) and not complete:v={a:v.get(a) for a in ("mean","median","high","low")}
+            if k in ("eps_trend","eps_revisions","earnings_estimate","revenue_estimate") and isinstance(v,list) and not complete:
                 v=[z for z in v if z.get("_row") in ("0q","+1q","0y","+1y")]
-            if k=="earnings_history" and isinstance(v,list):v=v[-2:]
-            if k=="recommendations" and isinstance(v,list):v=v[:2]
+            if k=="earnings_history" and isinstance(v,list) and not complete:v=v[-2:]
+            if k=="recommendations" and isinstance(v,list) and not complete:v=v[:2]
             if k=="sec_evidence" and isinstance(v,dict):
                 v={"recent_filings":v.get("recent_filings",[])[:4],
                    "latest_periodic":v.get("latest_periodic",[])[:1],
