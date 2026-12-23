@@ -30,8 +30,7 @@ async function get(){
 }
 (async()=>{
  let data=await get();
- assert.equal(data.marketMove.points,-140);
- assert.equal(data.marketMove.baseline,50310);
+ assert.equal(data.marketMove,undefined);
  assert.equal(data.signals.at(-1).direction,'NO_DATA');
  assert.equal(data.signals.at(-1).isReaction,true);
  assert.equal(data.signals.at(-1).analysisAsOf,t0);

@@ -69,6 +69,7 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
           python - <<'PYCODE'
           from monitor.common import DB,now
@@ -79,6 +80,17 @@ jobs:
           docs,headlines,omitted,total=h.original_packet(db,f,now())
           assert all(d["url"].startswith("https://") and d["text"] for d in docs)
           print("LIVE_HOURLY_PACKET",len(f["rows"]),len(docs),len(headlines),omitted,total,flush=True)
+          import json
+          from monitor import sources,bls,api_billing
+          f["release_calendar"]=sources.macro_context(db)
+          pol={"companies":{t:{"transport":"COVERED"} for t in f["roster"]}}
+          data=h.build_data(f,bls.context(sources.state(db,"bls_api_observations")),docs,headlines,pol,now())
+          body={"model":h.MODEL,"instructions":h.PROMPT,"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Zwróć jeden obiekt JSON zgodny z instrukcją. Poniżej dane wejściowe w formacie JSON:\n"+json.dumps(data,ensure_ascii=False,separators=(",",":"))}]}],"reasoning":{"effort":"medium"},"text":{"format":h.schema(f["roster"],docs,headlines)}}
+          n=m.count_analysis_input(body)
+          assert n and n>0
+          reserve=api_billing.reserve(h.MODEL,n,h.MAX_OUTPUT)
+          print("LIVE_COMPACT_PACKET",len(json.dumps(data,ensure_ascii=False,separators=(",",":")).encode()),"EXACT_TOKENS",n,"RESERVE",reserve,flush=True)
+          assert reserve<=.12, "Packet exceeds agreed per-call reserve"
           PYCODE
       - name: Check Exa credential presence (no API calls)
         env:

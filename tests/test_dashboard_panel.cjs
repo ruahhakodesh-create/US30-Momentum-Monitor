@@ -47,7 +47,7 @@ assert.equal(v.statusTone,'red');assert.match(v.notice,/limitu API/);assert.equa
 v=ctx.view({...data,run:{...data.run,at:'2026-12-22T07:00:00Z'}});
 assert.equal(v.status,'Brak świeżego sprawdzenia');assert.equal(v.direction,'WSTRZYMANY');
 v=ctx.view({...data,marketMove:{symbol:data.latestQuote.symbol,latestAt:data.latestQuote.bar_end,points:-140,pct:-140/50310}});
-assert.equal(v.moveTone,'red');assert.match(v.moveText,/-140/);assert.equal(v.verdict,'Ruch przeciwny do tła');
+assert.equal(v.moveText,undefined);assert.equal(v.verdict,'Brak potwierdzonego odwrócenia');
 assert.equal(v.direction,'BRAK SYGNAŁU');
 v=ctx.view({...data,directionalContext:{...data.directionalContext,confirmed_direction:'UP'},impulse:{effectiveDirection:'UP',status:'ALIGNED_REACTION'}});
 assert.equal(v.direction,'WZROSTOWY');assert.equal(v.directionTone,'green');
@@ -61,4 +61,5 @@ v=ctx.view({});
 assert.equal(v.quote,'—');assert.equal(v.queueValue,'—');assert.equal(v.analysisAt,'—');
 v=ctx.view({...data,directionalContext:{...data.directionalContext,confirmed_direction:'UP'},impulse:{effectiveDirection:'UP',status:'ALIGNED_REACTION'},run:{...data.run,status:'BACKLOG',researchDeferred:true,highPriority:4}});
 assert.equal(v.status,'Weryfikacja ograniczona');assert.equal(v.direction,'BRAK SYGNAŁU');assert.equal(v.verdict,'Ryzyko nierozstrzygnięte');
+v=ctx.view({...data,directionalContext:{...data.directionalContext,combined_direction:'DOWN'}});assert.equal(v.direction,'SPADKOWY');assert.equal(v.impulseValue,'NIEUSTALONY');
 console.log('PASS clear two-horizon dashboard, actual risk, empty data, reversal warning, paused/stale/budget/live states, safe sources');

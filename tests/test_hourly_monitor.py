@@ -7,7 +7,7 @@ class HourlyTests(unittest.TestCase):
     def setUp(self):
         self.at=datetime(2026,12,23,9,0,tzinfo=timezone.utc)
         self.roster=[f"T{i:02}" for i in range(30)]
-        self.fund={"roster":self.roster,"rows":[{"ticker":t,"weight":1/30,"eps_trend":[{"current":2}]} for t in self.roster]}
+        self.fund={"day":"2026-12-22","roster":self.roster,"rows":[{"ticker":t,"weight":1/30,"eps_trend":[{"current":2}]} for t in self.roster]}
         self.policy={"companies":{t:{"transport":"COVERED"} for t in self.roster}}
         self.docs=[{"id":"D0","key":"real","text":"The central bank increased the capital requirement for the institution.","url":"https://example.com/doc","time":self.at.isoformat(),"precision":"TIMESTAMP"}]
         self.result={"direction":"DOWN","risk":"HIGH","strength":"MODERATE","headline":"Test","reason":"Test","fundamental_summary":"Test","daily_summary":"Test","invalidation":"Test",
@@ -42,4 +42,12 @@ class HourlyTests(unittest.TestCase):
         self.assertTrue(form["strict"])
         self.assertEqual(form["schema"]["properties"]["rows"]["required"],self.roster)
         self.assertEqual(form["schema"]["$defs"]["row"]["properties"]["evidence"]["items"]["enum"],["D0"])
+    def test_compact_packet_and_material_title_selection(self):
+        rows=h.fundamentals(self.fund)
+        self.assertEqual(len(rows),30)
+        self.assertNotIn("info",rows[0])
+        self.assertEqual(rows[0]["eps"][0][1],2)
+        self.assertFalse(h.material_candidate({"payload":{"title":"Five stocks to buy right now"}}))
+        self.assertTrue(h.material_candidate({"payload":{"title":"Congress passes restrictions on chip exports"}}))
+        self.assertTrue(h.material_candidate({"payload":{"title":"Company announcement","source_type":"OFFICIAL"}}))
 if __name__=="__main__":unittest.main()
