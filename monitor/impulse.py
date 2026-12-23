@@ -7,7 +7,7 @@ import math
 from datetime import datetime,timedelta,timezone
 from .common import now,stamp
 from .market import lead_contracts,dated_symbol
-from . import sources
+from . import sources, scoring
 
 VERSION="api_information_v2"
 CONTROL="impulse_monitor"
@@ -71,11 +71,11 @@ def weighted_impact(assessments,weights,layer,adjust_event=None,factor=1.0,adjus
 def scores(assessments,weights,adjust_event=None,factor=1.0,adjust_direction=None):
     return {k:weighted_impact(assessments,weights,k,adjust_event,factor,adjust_direction) for k in LAYERS}
 
-def supports(direction,weighted):
+def supports(direction,weighted,combined_only=False):
     sign=SIGNS.get(direction)
     if not sign:return True
     c=weighted["combined"];d=weighted["daily"]
-    return sign*c["net"]>c["unknown_bound"]+1e-9 and sign*d["net"]>d["unknown_bound"]+1e-9
+    return sign*c["net"]>c["unknown_bound"]+1e-9 and (combined_only or sign*d["net"]>d["unknown_bound"]+1e-9)
 
 def choose_event(assessments,weights,events,direction):
     """Dominant index-wide group only. YM cannot identify single-stock causality."""
@@ -239,8 +239,10 @@ def reaction_state(db,signal,at=None,market=None):
     confirmed=signal["direction"]
     # Even an unresolved combined assessment can contain a directional daily
     # pressure. Check it against the market; never promote it to a signal.
+    revised=e.get("scoring_method")==scoring.METHOD
     daily=raw["daily"]["net"]
-    direction=confirmed if confirmed in SIGNS else "UP" if daily>1e-9 else "DOWN" if daily<-1e-9 else None
+    net=raw["combined"]["net"] if revised else daily
+    direction=confirmed if confirmed in SIGNS else "UP" if net>1e-9 else "DOWN" if net<-1e-9 else None
     observations=market if market is not None else market_context(db,at)
     comparison=compare_market(observations,direction)
     base.update(market_observations=observations,market_comparison=comparison,
@@ -250,6 +252,10 @@ def reaction_state(db,signal,at=None,market=None):
             state.update(effective_direction="NO_DATA",strength="UNKNOWN",risk="HIGH")
         return state
     if direction not in SIGNS:return {**base,"status":"NO_DIRECTION"}
+    if revised and SIGNS[direction]*daily<=1e-9:
+        # No aligned daily event is required for a combined, background-led
+        # information direction. Aggregate price validation still ran above.
+        return finish({**base,"status":"NO_ALIGNED_DAILY_EVENT"})
     chosen,status=choose_event(aa,weights,events,direction)
     if not chosen:return finish({**base,"status":status,"risk":"ELEVATED" if base["risk"]=="LOW" else base["risk"]})
     try:observed=load_reaction(db,chosen,at)
@@ -257,12 +263,15 @@ def reaction_state(db,signal,at=None,market=None):
     base.update(observed,event_key=chosen["event_key"],event_share=round(chosen["share"],4),
                 event_weight=round(chosen["weight"],4),event_tickers=chosen["tickers"])
     if observed["status"]=="POSSIBLY_ABSORBED":
-        adjusted=scores(aa,weights,chosen["event_key"],ABSORPTION_FACTOR,direction)
-        base["adjusted_scores"]=adjusted
-        base["strength"]={"STRONG":"MODERATE","MODERATE":"WEAK"}.get(base["strength"],base["strength"])
         if base["risk"]=="LOW":base["risk"]="ELEVATED"
-        if not supports(direction,adjusted):
-            base.update(effective_direction="NO_DATA",strength="UNKNOWN",risk="HIGH")
+        if not revised:
+            adjusted=scores(aa,weights,chosen["event_key"],ABSORPTION_FACTOR,direction)
+            base["adjusted_scores"]=adjusted
+            base["strength"]={"STRONG":"MODERATE","MODERATE":"WEAK"}.get(base["strength"],base["strength"])
+            if not supports(direction,adjusted):
+                base.update(effective_direction="NO_DATA",strength="UNKNOWN",risk="HIGH")
+        # In the revised scoring, the price pattern cannot quantify how much
+        # of a fundamental premise is discounted. Record risk, not a haircut.
     elif observed["status"] in ("OPPOSITE_REACTION","RETRACED_REACTION"):
         # A price contradiction suspends an information signal; never
         # creates the opposite directional signal or claims the news false.

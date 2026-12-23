@@ -7,7 +7,7 @@ import json
 import re
 import uuid
 from .common import now, stamp, clean, NY
-from . import api_monitor as m, analysis_window as aw, sources, bls, macro_watch, impulse, directional_context, information_coverage, morning_weights
+from . import api_monitor as m, analysis_window as aw, sources, bls, macro_watch, impulse, directional_context, information_coverage, morning_weights, scoring
 
 CYCLE="hourly_cycle"
 CACHE="hourly_document_cache_complete"
@@ -18,7 +18,7 @@ TRUSTED_PUBLISHERS={"reuters","bloomberg","associated press","ap news","afp","fi
 MAX_OUTPUT=12000
 INCREMENTAL_MAX_OUTPUT=10000
 MODEL=m.SOL
-PACKET_VERSION="complete_source_sol_v3"
+PACKET_VERSION="complete_source_sol_v4_strength"
 
 def slot(at):
     return at.astimezone(aw.WARSAW).strftime("%Y-%m-%dT%H")
@@ -211,7 +211,7 @@ def schema(tickers,docs,headlines):
     def arr(items):return {"type":"array","items":items}
     def obj(p):return {"type":"object","properties":p,"required":list(p),"additionalProperties":False}
     ev=string;un=string  # validated locally; avoids huge dynamic enum for discovery-only IDs
-    row=obj({"f":scores,"d":scores,"c":scores,"r":string,
+    row=obj({"f":scores,"d":scores,"c":scores,"fr":string,"dr":string,"cr":string,
              "evidence":arr(ev),"impulse":{"anyOf":[ev,{"type":"null"}]},
              "basis":enum(list(information_coverage.BASES)),"blockers":arr(un)})
     root=obj({"direction":enum(["UP","DOWN","NEUTRAL","NO_DATA"]),"risk":enum(["LOW","ELEVATED","HIGH","UNKNOWN"]),
@@ -226,12 +226,15 @@ PROMPT="""Jesteś analitykiem fundamentalnym indeksu DJIA. Celem jest aktualny k
 
 1. Wyodrębnij najważniejsze NOWE zdarzenia od poprzedniego zamknięcia USA. Najpierw polityka handlowa (cła, ograniczenia eksportu, decyzje kongresu/administracji), makro, stopy, regulacje i gospodarka światowa, potem spółki. Oceń rzeczywisty charakter zdarzenia: decyzja, projekt, zapowiedź, wynik vs wcześniejszy konsensus, komentarz. Nie utożsamiaj publikacji artykułu z nową decyzją; ustal czy fakt już był znany. Określ kanał wpływu (przychody, marże, koszty, popyt, stopy, łańcuchy dostaw), także pośrednio na inne spółki. Nie myl ogólnego optymizmu z nową informacją.
 2. Oceń trwalsze fundamenty wszystkich 30 spółek: kierunek i skala rewizji EPS, zmiany rekomendacji, wzrost i wyniki względem oczekiwań. Tablice mają kolumny podane w companies.columns; 0q/+1q/0y/+1y to okresy dostawcy, nie wnioskuj dokładnych dat fiskalnych. EPS/revenue growth i surprisePercent to ułamki, zgodne z danymi dostawcy. Oblicz zmiany EPS z porównywalnych okresów current/7daysAgo/30daysAgo/90daysAgo. Nie traktuj absolutnie wysokiego wzrostu jako nowego impulsu, nie porównuj różnych okresów lub metodologii. fmp jest osobnym źródłem.
-3. Dla każdej spółki oceń f = trwalsze tło, d = bieżący wpływ, c = połączenie obu. Oceny od -3 do +3: znak wpływu, 1 niewielki, 2 istotny, 3 bardzo silny; 0 oznacza neutralny, null realnie nierozstrzygnięty. Siła wpływu jest niezależna od wagi; Python przemnoży ją przez rzeczywistą wagę. Nowe materialne informacje mogą przeważyć tło kwartalne. Wskaż spółki i sektory, które faktycznie wpływają na wypadkową. Również w sytuacji braku indywidualnej wiadomości uwzględnij wspólny wpływ makro, jeśli uzasadniony. Dla c nie stosuj stałych proporcji.
+3. Dla każdej spółki oceń f (trwalsze tło fundamentalne), d (aktywny bieżący wpływ informacji) i c (ich wypadkową). Stosuj tę samą porządkową skalę bieżącej siły oddziaływania ekonomicznego na spółkę: ±1 słaby, ograniczony i udokumentowany wpływ; ±2 istotny, konkretny wpływ na oczekiwane wyniki, popyt, koszty, finansowanie lub premię za ryzyko; ±3 wyjątkowo silna, materialna zmiana oczekiwań/perspektyw o przekonującej podstawie. Znak określa kierunek. 0 oznacza brak netto nowego wpływu lub zrównoważone przesłanki, null istotną niewiedzę. Nie traktuj ocen jako procentów zwrotu. Nie przypisuj 2/3 na podstawie samego nagłówka, emocji, spadku kursu lub hipotetycznej możliwości.
+   - f: oceń skalę i kierunek porównywalnych rewizji, zaskoczenie wynikami, zmianę rekomendacji i trwałość przesłanki. fr: krótki konkret liczbowy lub fakt oraz dlaczego uzasadnia tę kategorię siły.
+   - d: dla KAŻDEJ spółki rozważ (a) rzeczywistą skalę ekonomiczną i kanał wpływu, (b) zaskoczenie względem oczekiwań sprzed publikacji, (c) nowość i aktualność zdarzenia, (d) możliwe wcześniejsze zdyskontowanie lub dalszą aktywność impulsu oraz (e) wrażliwość tej spółki na zdarzenie. dr: zwięzłe uzasadnienie siły uwzględniające te kryteria; gdy brak konsensusu/dowodu zdyskontowania, powiedz to, nie domyślaj się wartości. Znane oczekiwanie nie jest nowym szokiem. Oddziel scenariusz, projekt czy komentarz od decyzji lub faktycznej zmiany oczekiwań. Nie kopiuj tego samego makro minus na wszystkie spółki: uzasadnij odrębny kanał i siłę ekspozycji każdej z nich; jeden szok może wpływać na kilka spółek, ale nie licz wielokrotnie tej samej historii ani jej w f i d bez uzasadnienia nowego wpływu.
+   - c: porównaj siłę f i d, nie stosuj stałych proporcji ani automatycznego dodawania punktów. Gdy d=0, c=f; gdy f=0, c=d. Gdy obie warstwy są zgodne, c ma ten sam znak, siłę co najmniej najsilniejszej, najwyżej 3 i najwyżej sumy obu; podbij siłę tylko przy rzeczywistym dodatkowym, niezależnym wpływie. Gdy warstwy są przeciwne, słabsza osłabia silniejszą: c ma znak silniejszej i niższą siłę niż ona, a równe przeciwne kategorie równoważą się (c=0). Jeśli relacji nie da się wiarygodnie rozstrzygnąć, c=null. cr: podaj co dominuje i dlaczego taka siła wypadkowa (nie powtarzaj dr). Wszystkie trzy przyczyny muszą być konkretne. Nie uwzględniaj w ocenach f/d/c wagi spółki: Python wykona ważenie. Cały kierunek indeksu wynika z ważonej wypadkowej c, a nie z samego d; brak nowego impulsu nie znosi wsparcia tła.
 4. Źródła D: ORIGINAL_TEXT to pełny tekst rozpoznanej treści wydawcy lub dokumentu pierwotnego dostępny publicznie, SOURCE_EXTRACT to dostępny wyciąg źródłowy, PUBLISHER_HEADLINE to dokładny nagłówek i dostępny opis renomowanego wydawcy z feedu. Przejrzyj WSZYSTKIE materiały; żadna tematyka nie jest uprzednio odfiltrowana. Nie przeceniaj relacji o kursach, reklamy i opinie; sam oceń materialność i źródło. Wolno wykorzystać taki nagłówek jako przypisane wydawcy doniesienie o konkretnym zdarzeniu, nie jako niezależnie zweryfikowany fakt. Nie dopowiadaj szczegółów; oddziel relacje od decyzji, pogłosek i opinii. Przy niejasnym doniesieniu szukaj w paczce niezależnego potwierdzenia, inaczej zaznacz ryzyko. Nie licz wielokrotnie tej samej historii. Niższa pewność doniesienia nie oznacza zignorowania go. Każdy wykorzystany fakt: id, fakt po polsku do 100 znaków i dosłowny fragment text 20–100 znaków. Odwołania w evidence muszą istnieć w facts. Dla niezerowego d wskaż dominujący dokument impulse i VERIFIED_IMPULSE. Nie potrzebujesz odrębnego dokumentu dla każdej spółki, gdy ten sam rzeczywisty szok oddziałuje na wiele spółek. Nie powtarzaj jednego faktu w facts. H to nagłówek/opis bez pobranego oryginału, nie ustalone fakty. Wykorzystaj je do oceny pokrycia, identyfikacji istotnych zdarzeń i porównania z niezależnym doniesieniem lub tekstem D; nie ignoruj ich, ale nie przedstawiaj jako potwierdzonego faktu. Blockers tylko gdy KONKRETNY nowy, potencjalnie istotny nierozstrzygnięty fakt uniemożliwia ocenę netto tej spółki. Jeśli są wystarczające potwierdzone fakty, oceń ich wpływ i opisz inne ryzyko. Przy działających kanałach i braku materialnej nowej informacji: d=0, c=f, NO_MATERIAL_IMPULSE, blockers=[], impulse=null. To nie jest brak danych. Przy przeciwstawnych potwierdzonych faktach mogących się znosić: VERIFIED_BALANCE. UNKNOWN wyłącznie przy rzeczywistej luce albo nierozstrzygniętym ważnym fakcie: SOURCE_GAP, UNRESOLVED_FACT, AMBIGUOUS_EVIDENCE, d/c=null. Nie przyjmuj, że brak artykułu o spółce to brak danych.
 Jeżeli paczka zawiera previous_complete_analysis, jest to poprzednia pełna ocena wszystkich zebranych wcześniej materiałów, nie nowy dowód. WSZYSTKIE nowe i zmienione źródła zostały dołączone; ponownie załączono pełne dostępne teksty wcześniej cytowanych aktywnych zdarzeń i nierozstrzygnięte tropy. Kontroluj, czy dotychczasowe przesłanki nadal obowiązują albo czy nowe fakty je podważają. Gdy companies.unchanged=true, zachowaj ocenę f z poprzedniej analizy, a d i c oceń na nowo; wagi pozostają aktualne. Nie traktuj braku ponownie przesłanego starego artykułu jako braku danych. Jeżeli otrzymałeś nowe dane fundamentalne, przeanalizuj je od nowa.
 
-5. market_reaction zawiera rzeczywiste zmiany kontraktu YM z zakończonych obserwacji w ostatniej godzinie i (jeśli dostępne) od poprzedniej analizy, nie prognozę. Zestaw je z kierunkiem bieżących przesłanek i poprzednią oceną. Jeśli rynek reaguje przeciwnie, przeanalizuj na podstawie CAŁEJ paczki informacje przeciwne, zaskoczenie względem oczekiwań, wcześniejszą znajomość faktu i możliwe zdyskontowanie. Nie utrzymuj etykiety aktywnego impulsu tylko dlatego, że wiadomość ma teoretyczny wpływ; jeżeli brak dowodu, że nadal działa, wyraźnie zaznacz brak potwierdzenia. Nie zmieniaj kierunku wyłącznie na podstawie ceny, nie przypisuj ruchowi przyczyny bez źródła, nie dopowiadaj przyczyn. Gdy obserwacja jest niedostępna, zaznacz to. W headline/reason rozróżnij presję informacyjną, zaobserwowaną reakcję i wynik, w tym konkretnie przyczynę rozbieżności, jeśli źródła ją uzasadniają.
-6. Podaj zwięzły wniosek dla indeksu: najważniejsze sprawdzone przesłanki za i przeciw, kierunek aktywnego impulsu, siłę, ryzyko odwrócenia oraz co mogłoby go zmienić. Nie wymuszaj UP/DOWN; NEUTRAL przy rzeczywiście zrównoważonych informacjach, NO_DATA przy braku możliwości rozstrzygnięcia. Wyraźnie odróżniaj brak nowego impulsu od braku informacji. Jeden krótki powód r dla każdej spółki (max 70 znaków, konkret, bez powtarzania streszczenia). Zwięzłe podsumowania po polsku. Zwróć dokładnie 30 wierszy i wyłącznie JSON."""
+5. market_reaction zawiera rzeczywiste zmiany kontraktu YM z zakończonych obserwacji w ostatniej godzinie i (jeśli dostępne) od poprzedniej analizy, nie prognozę. Zestaw je z wypadkową obu horyzontów i poprzednią oceną. Jeśli rynek reaguje przeciwnie, przeanalizuj na podstawie CAŁEJ paczki informacje przeciwne, zaskoczenie względem oczekiwań, wcześniejszą znajomość faktu i możliwe zdyskontowanie. Nie utrzymuj etykiety aktywnego impulsu tylko dlatego, że wiadomość ma teoretyczny wpływ; jeżeli brak dowodu, że nadal działa, wyraźnie zaznacz brak potwierdzenia. Nie zmieniaj kierunku wyłącznie na podstawie ceny, nie przypisuj ruchowi przyczyny bez źródła, nie dopowiadaj przyczyn. Gdy obserwacja jest niedostępna, zaznacz to. W headline/reason rozróżnij presję informacyjną, zaobserwowaną reakcję i wynik, w tym konkretnie przyczynę rozbieżności, jeśli źródła ją uzasadniają.
+6. Podaj zwięzły wniosek dla indeksu: najważniejsze przesłanki, relację siły obu horyzontów, wypadkowy kierunek informacyjny i odrębnie wiarygodność wobec reakcji ceny oraz warunki zmiany. Nie zastępuj kierunku łącznego kierunkiem samego d ani ceną. Nie wymuszaj UP/DOWN; NEUTRAL przy rzeczywiście zrównoważonych informacjach, NO_DATA przy braku możliwości rozstrzygnięcia. Wyraźnie odróżniaj brak nowego impulsu od braku informacji. Trzy krótkie powody dla każdej spółki: fr (do 100 znaków), dr (do 180 znaków), cr (do 100 znaków). Nie powtarzaj streszczeń. Zwięzłe podsumowania po polsku. Zwróć dokładnie 30 wierszy i wyłącznie JSON."""
 
 def signed(value):
     if type(value) is not int or value not in range(-3,4):return "UNKNOWN",None
@@ -265,8 +268,13 @@ def normalize(result,fund,docs,headlines,policy):
             basis="UNRESOLVED_FACT" if blockers else "AMBIGUOUS_EVIDENCE" if refs else "SOURCE_GAP"
         if ds not in ("UP","DOWN"):imp=None
         if not any(f.get(k) for k in ("eps_trend","earnings_estimate","revenue_estimate","recommendations","earnings_history")) and not (f.get("fmp") or {}).get("data"):fs,fi="UNKNOWN",None
-        if ds=="NEUTRAL" and basis=="NO_MATERIAL_IMPULSE":cs,ci=fs,fi
-        if bad:missing.append(ticker)
+        fr=clean_text(a.get("fr"));dr=clean_text(a.get("dr"));cr=clean_text(a.get("cr"))
+        if not fr:fs,fi="UNKNOWN",None
+        if not dr:ds,di,cs,ci="UNKNOWN",None,"UNKNOWN",None;imp=None;bad=True;basis="AMBIGUOUS_EVIDENCE"
+        combined,relation,consistency=scoring.cross(scoring.grade(fs,fi),scoring.grade(ds,di),scoring.grade(cs,ci))
+        if consistency=="VALID" and not cr:combined=None;consistency="INCONSISTENT"
+        cs,ci=signed(combined)
+        if bad or combined is None:missing.append(ticker)
         rows.append({"ticker":ticker,"fundamental":fs,"fundamental_impact":fi,"daily":ds,"daily_impact":di,"combined":cs,"combined_impact":ci,
                      "daily_basis":basis or "SOURCE_GAP","information_transport":transport,"event_keys":refs,"impulse_event_key":imp,
                      "blocking_event_keys":[m.digest(heads[h]) for h in blockers],
@@ -281,12 +289,25 @@ def normalize(result,fund,docs,headlines,policy):
     out["strength"]=out.get("strength") if out.get("strength") in ("WEAK","MODERATE","STRONG","UNKNOWN") else "UNKNOWN"
     events=list(facts.values())
     aa,w,impact=m.validate_analysis(out,fund,events)
-    if (out["direction"] in impulse.SIGNS and not impulse.supports(out["direction"],impact)) or (out["direction"]=="NEUTRAL" and impact["daily"]["unknown_bound"]>0):
-        out.update(direction="NO_DATA",strength="UNKNOWN",risk="HIGH")
+    # The model's textual direction is not an extra vote. The weighted
+    # combined layer decides, with the existing unknown-weight bound.
+    proposed=out["direction"]
+    joined=scoring.decisive(impact["combined"])
+    known=scoring.known_direction(impact["combined"])
+    out.update(direction=joined,proposed_direction=proposed,known_direction=known,model_headline=out["headline"])
+    if joined=="NO_DATA":out.update(strength="UNKNOWN",risk="HIGH")
+    elif joined!=proposed:
+        out["strength"]="UNKNOWN"
+        if out["risk"]=="LOW":out["risk"]="ELEVATED"
+    label={"UP":"wzrostowa","DOWN":"spadkowa","NEUTRAL":"neutralna","NO_DATA":"nierozstrzygnięta"}[joined]
+    if joined=="NO_DATA" and known in ("UP","DOWN"):
+        label+=" (znana przewaga "+("wzrostowa" if known=="UP" else "spadkowa")+")"
+    out["headline"]="Wypadkowa informacyjna: "+label
+    out["reason"]="Komentarz modelu przed kontrolą ważenia: "+out["model_headline"]+". "+out["reason"]
     return out,w,impact,events,missing
 
 def run(db,runid,mode):
-    report={"architecture":VERSION,"paid_searches":0,"slot":slot(now())};status="OK";fund=None
+    report={"architecture":VERSION,"scoring_method":scoring.METHOD,"paid_searches":0,"slot":slot(now())};status="OK";fund=None
     try:
         # All original sources and all weights are collected by Python.
         if morning_weights.due(now()):report["morning_weights"]=morning_weights.refresh(db)
@@ -350,7 +371,7 @@ def run(db,runid,mode):
             stored={"id":sid,"asof":stamp(),"direction":out["direction"],"strength":out["strength"],"risk":out["risk"],
                     "headline":out["headline"][:500],"reason":out["reason"][:1800],
                     "sources":list(dict.fromkeys(u for e in events for u in e["sources"])),
-                    "evidence":{"methodology":impulse.VERSION,"architecture":VERSION,"model":MODEL,"fundamental_day":fund["day"],"weight_date":fund["weight_date"],
+                    "evidence":{"methodology":impulse.VERSION,"scoring_method":scoring.METHOD,"proposed_direction":out["proposed_direction"],"architecture":VERSION,"model":MODEL,"fundamental_day":fund["day"],"weight_date":fund["weight_date"],
                                 "weight_source":fund.get("weight_source"),"index_weights":weights,"assessments":out["assessments"],
                                 "weighted":w,"weighted_impact":impact,"active_events":events,
                                 "fundamental_summary":out["fundamental_summary"],"daily_summary":out["daily_summary"],"invalidation":out["invalidation"],
@@ -359,7 +380,7 @@ def run(db,runid,mode):
             saved=db.get("api_signals",{"select":"id,direction","id":"eq."+sid,"limit":"1"})
             if not saved or saved[0]["direction"]!=stored["direction"]:raise RuntimeError("Signal write verification failed")
             sources.put(db,LAST,{**cursor,"hash":h,"id":sid,"at":stamp()})
-            report.update(analysis="COMPLETED",signal=stored["direction"],signal_id=sid,new_verified=len(events),unresolved_assessments=missing)
+            report.update(analysis="COMPLETED",signal=stored["direction"],signal_id=sid,new_verified=len(events),unresolved_assessments=missing,scoring_inconsistent=[a["ticker"] for a in out["assessments"] if a["scoring_consistency"]=="INCONSISTENT"])
         if stored:
             context=directional_context.snapshot(stored,coverage,checked_at=stamp(),current_weights=weights,weight_date=fund["weight_date"])
             if context:m.set_control(db,directional_context.CONTROL,context)

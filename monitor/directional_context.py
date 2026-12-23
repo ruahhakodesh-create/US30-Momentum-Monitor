@@ -1,6 +1,7 @@
 """Two connected information horizons. Context is not a forecast or entry signal."""
 import math
 from datetime import datetime, timezone
+from . import scoring
 
 METHOD = "two_horizon_v1"
 CONTROL = "directional_context"
@@ -43,7 +44,7 @@ def decisive(s):
     return "NEUTRAL" if s["unknown_bound"] <= EPS else "NO_DATA"
 
 
-def evaluate(assessments, weights, confirmed="NO_DATA", risk="UNKNOWN"):
+def evaluate(assessments, weights, confirmed="NO_DATA", risk="UNKNOWN", scoring_method=None):
     if (len(assessments) != 30 or len(weights) != 30
             or len({a["ticker"] for a in assessments}) != 30
             or {a["ticker"] for a in assessments} != set(weights)
@@ -83,12 +84,37 @@ def evaluate(assessments, weights, confirmed="NO_DATA", risk="UNKNOWN"):
         bias,state = daily,"ACTIVE_IMPULSE"
     elif base == "NEUTRAL" and d["unknown_bound"] <= EPS:
         bias,state = "NEUTRAL","NO_RELIABLE_BACKGROUND"
+    # Keep historical classifications intact. In the revised method, the
+    # combined balance alone defines the information direction; daily pressure
+    # describes whether background is supported, weakened or overturned.
+    if scoring_method == scoring.METHOD:
+        bias=joined
+        known=scoring.known_direction(c)
+        counter=(d["down"] if base=="UP" else d["up"])>EPS if base in SIGN else False
+        opposed=base in SIGN and SIGN[base]*d["net"] < -EPS
+        if base in SIGN and joined==base:
+            if opposed:state="BACKGROUND_WEAKENED"
+            elif SIGN[base]*c["net"]>SIGN[base]*f["net"]+EPS:state="SUPPORTED"
+            else:state="BACKGROUND_INTACT"
+        elif base in SIGN and joined in SIGN and joined!=base:
+            state="OPPOSITE_EVIDENCE"
+        elif base in SIGN and (opposed or (known in SIGN and known!=base)):
+            state="REVERSAL_RISK"
+        elif base in SIGN:
+            state="BACKGROUND_UNCERTAIN"
+        elif joined in SIGN:
+            state="ACTIVE_IMPULSE"
+        else:
+            state="NO_RELIABLE_BACKGROUND"
+    else:
+        known=scoring.known_direction(c)
     # Preserve the uncertainty of the LAST evidence assessment.
     # This never claims a current price trend.
-    return {"method":METHOD,"bias":bias,"state":state,"fundamental_direction":base,
+    return {"method":METHOD,"scoring_method":scoring_method,"combined_known_direction":known,
+            "bias":bias,"state":state,"fundamental_direction":base,
             "daily_direction":daily,"daily_mix":daily_mix,"combined_direction":joined,
             "counterevidence":counter,"confirmed_direction":confirmed,"risk":risk,
-            "scores":scores,"unknown_weight":d["unknown_bound"],
+            "scores":scores,"unknown_weight":c["unknown_bound"] if scoring_method==scoring.METHOD else d["unknown_bound"],
             "carried_count":sum(a["daily"]=="NEUTRAL" and a.get("daily_basis")=="NO_MATERIAL_IMPULSE"
                                 and not a.get("blocking_event_keys") and a.get("information_transport")!="SOURCE_GAP"
                                 for a in rows)}
@@ -104,12 +130,13 @@ def snapshot(signal, coverage=None, at=None, checked_at=None,current_weights=Non
         old_weights=e["index_weights"]
         weights=current_weights if current_weights is not None and set(current_weights)==set(old_weights) else old_weights
         reweighted=weights!=old_weights
-        context = evaluate(aa,weights,signal["direction"],signal["risk"])
+        method=e.get("scoring_method")
+        context = evaluate(aa,weights,signal["direction"],signal["risk"],method)
         # A weight refresh does not create a new confirmed impulse. It
         # can, however, remove a previous confirmation that no longer has
         # the required directional support; historical signal is immutable.
-        if reweighted and signal["direction"] in SIGN and (context["daily_direction"]!=signal["direction"] or context["combined_direction"]!=signal["direction"]):
-            context=evaluate(aa,weights,"NO_DATA",signal["risk"])
+        if reweighted and signal["direction"] in SIGN and (context["combined_direction"]!=signal["direction"] or (method!=scoring.METHOD and context["daily_direction"]!=signal["direction"])):
+            context=evaluate(aa,weights,"NO_DATA",signal["risk"],method)
         context["weight_date"]=weight_date if weights is current_weights and weight_date else e.get("weight_date")
         context["weights_recomputed"]=reweighted
     except (KeyError,ValueError,TypeError):

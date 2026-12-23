@@ -102,7 +102,7 @@ a:focus-visible,summary:focus-visible{outline:2px solid var(--green);outline-off
 <div id="notice" class="notice" data-tone="gray" role="status" hidden></div>
 <section id="hero" class="card hero" data-tone="gray" aria-live="polite">
   <div class="hero-main">
-    <span class="overline">Aktualny sygnał informacyjny</span>
+    <span class="overline" id="directionTitle">Aktualny sygnał informacyjny</span>
     <div id="direction" class="hero-direction"><span id="directionArrow" class="arrow" aria-hidden="true"></span><span id="directionText">OCZEKIWANIE</span></div>
     <p id="directionHint" class="hero-hint">Oczekiwanie na zweryfikowaną ocenę.</p>
     <div id="confirmation" class="confirmation" data-tone="gray"><span class="overline">Potwierdzenie:</span><span id="confirmationValue" class="confirmation-value">NIEUSTALONE</span></div>
@@ -114,13 +114,13 @@ a:focus-visible,summary:focus-visible{outline:2px solid var(--green);outline-off
   </div>
 </section>
 <section class="grid metrics" aria-label="Ocena obu horyzontów i ryzyko">
-  <article class="card metric" id="fundCard" data-tone="gray"><span class="overline">Tło fundamentalne</span><p class="metric-value" id="fundValue">—</p><p class="metric-note">Ważona ocena 30 spółek</p></article>
+  <article class="card metric" id="fundCard" data-tone="gray"><span class="overline">Tło fundamentalne</span><p class="metric-value" id="fundValue">—</p><p class="metric-note" id="fundNote">Ważona ocena 30 spółek</p></article>
   <article class="card metric" id="dailyCard" data-tone="gray"><span class="overline">Bieżące impulsy</span><p class="metric-value" id="dailyValue">—</p><p class="metric-note" id="dailyNote">Zweryfikowane wiadomości</p></article>
   <article class="card metric" id="riskCard" data-tone="gray"><span class="overline">Niepewność oceny AI</span><p class="metric-value" id="riskValue">—</p><p class="metric-note">Nie oznacza prawdopodobieństwa odwrócenia ceny</p></article>
   <article class="card metric" id="unknownCard" data-tone="gray"><span class="overline">Niepewność informacyjna</span><p class="metric-value number" id="unknownValue">—</p><p class="metric-note">Waga spółek z nierozstrzygniętym wpływem</p></article>
 </section>
 <section class="grid second-row" aria-label="Potwierdzenie impulsu i monitoring">
-  <article class="card impulse-card" id="impulseCard" data-tone="gray"><span class="overline">Potwierdzony aktywny impuls</span><p id="impulseValue" class="metric-value">—</p><p id="impulseNote" class="metric-note">Oczekiwanie na dane</p></article>
+  <article class="card impulse-card" id="impulseCard" data-tone="gray"><span class="overline" id="impulseTitle">Potwierdzony aktywny impuls</span><p id="impulseValue" class="metric-value">—</p><p id="impulseNote" class="metric-note">Oczekiwanie na dane</p></article>
   <article class="card monitor-card">
     <div class="wide"><span class="overline">Stan monitorowania</span><div class="status-line" id="monitorStatus" data-tone="gray" style="margin-top:6px"><span class="status-dot" aria-hidden="true"></span><span id="monitorValue" class="status-value">Oczekiwanie</span></div></div>
     <div><div class="fresh-label">Dostępne kanały spółek</div><div id="coverageValue" class="small-value">—</div><div id="coverageNote" class="status-detail">—</div></div>
@@ -162,6 +162,7 @@ const backgroundLabel={UP:'WZROSTOWE',DOWN:'SPADKOWE',NEUTRAL:'NEUTRALNE',NO_DAT
 const riskLabel={LOW:'NISKIE',ELEVATED:'PODWYŻSZONE',HIGH:'WYSOKIE',UNKNOWN:'NIEUSTALONE'};
 const dayLabel={MIXED:'MIESZANE',UP_ONLY:'WZROSTOWE',DOWN_ONLY:'SPADKOWE',UNRESOLVED:'NIEUSTALONE',NO_IMPULSE:'BRAK NOWEGO'};
 const verdicts={
+  BACKGROUND_WEAKENED:['Osłabienie kierunku','Przeciwny impuls osłabia tło, lecz wypadkowa zachowuje jego kierunek.','gray'],
   SUPPORTED:['Tło wspierane','Bieżące zweryfikowane informacje są zgodne z oceną kierunkową.','green'],
   BACKGROUND_INTACT:['Brak potwierdzonego odwrócenia','Brak dowodu odwrócenia nie oznacza braku ryzyka.','gray'],
   BACKGROUND_UNCERTAIN:['Brak potwierdzonego odwrócenia','Wynik łączny pozostaje niepewny.','gray'],
@@ -187,6 +188,7 @@ function formatDate(v){const t=validDate(v);return t===null?'—':fmtDate.format
 function tone(direction){return direction==='UP'?'green':direction==='DOWN'?'red':'gray'}
 function riskTone(risk){return risk==='HIGH'||risk==='ELEVATED'?'red':risk==='LOW'?'green':'gray'}
 function safeUrl(v){try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password?u.href:null}catch{return null}}
+function scoreText(score){const n=score?.net;return typeof n==='number'&&Number.isFinite(n)&&Math.abs(n)<=1?signedPercent.format(n*100)+' pkt skali ważonej':'—'}
 function nonnegative(v){return typeof v==='number'&&Number.isFinite(v)&&v>=0?v:null}
 function validFraction(v){return typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=1}
 // Separate the signed balance of known information from proof that the
@@ -221,7 +223,8 @@ function makeView(data){
   else if(run?.status==='PAUSED'){status='Analiza wstrzymana'}
   else if(run?.status==='OK'){status='Monitoring działa';statusTone='green'}
   else if(run){status='Sprawdzanie danych'}
-  const invalid=!run||paused||stale||run.status==='PAUSED'||run.analysis==='WAITING_HOURLY_DECISION'||statusTone==='red'||suspended;
+  const invalidInfo=!run||paused||stale||run.status==='PAUSED'||run.analysis==='WAITING_HOURLY_DECISION'||statusTone==='red';
+  const invalid=invalidInfo||suspended;
   const researchCritical=run?.analysis==='NO_SOURCE_DATA'||run?.analysis==='MATERIALITY_RETRY_REQUIRED'||!!run?.researchDeferred&&(Number(run?.highPriority)>0||Number(run?.unreviewed)>0||Number(run?.selectionPending)>0);
   const comparison=imp?.marketComparison;
   const observed=comparison?.observation;
@@ -265,7 +268,7 @@ function makeView(data){
   const materialityNote=run?.analysis==='UNCHANGED_PACKET'?'Paczka bez zmian — nie wywołano AI.':run?.analysis==='NO_SOURCE_DATA'?'Brak danych źródłowych — nie wywołano AI.':run?.analysis==='MATERIALITY_HOLD'?(run.materiality?.reason||'Nie stwierdzono materialnej zmiany.'):
     run?.analysis==='NO_NEW_MATERIAL_INFORMATION'?'W ostatnim sprawdzeniu nie wykryto nowej materialnej, zweryfikowanej informacji.':
     run?.analysis==='MATERIALITY_SOL_RETRY_LIMIT'?'Wstrzymano ponowienia tej samej analizy po dwóch błędach.':'';
-  return{
+  const view={
     hasContext,direction:marketOpposite?'RYNEK PRZECIWNY':direction?directionLabel[direction]:invalid&&run?'WSTRZYMANY':eligible&&(conflict||c.combined_direction==='NEUTRAL')?'NIEJEDNOZNACZNY':hasContext?'BRAK SYGNAŁU':'OCZEKIWANIE',directionTone:tone(direction),confirmationValue,confirmationTone:active?'green':'gray',
     arrow:direction==='UP'?'↑':direction==='DOWN'?'↓':'',
     hint:directionHint,
@@ -282,21 +285,63 @@ function makeView(data){
     status,statusTone,notice,noticeTone,coverageValue,coverageNote,queueLabel:hourly?'Dokumenty źródłowe':'Oczekujące informacje',queueValue,queueNote,materialityNote,
     checkedAt:formatDate(run?.at),analysisAt:formatDate(c?.analysis_at||latest?.analysisAsOf||latest?.asof),
     weightDate:/^\d{4}-\d{2}-\d{2}/.test(run?.weightDate||'')?'Wagi: zamknięcie '+run.weightDate.slice(8,10)+'.'+run.weightDate.slice(5,7)+'.'+run.weightDate.slice(0,4):'Wagi: —',
-    latest,macro:data?.macro?.upcoming?.[0]||null,serverTime:formatDate(data?.serverTime)
+    latest,macro:data?.macro?.upcoming?.[0]||null,serverTime:formatDate(data?.serverTime),
+    fundNote:'Ważona ocena 30 spółek',impulseTitle:'Potwierdzony aktywny impuls',directionTitle:'Aktualny sygnał informacyjny'
   };
+  if(c?.scoring_method==='strength_cross_v2'&&hasContext){
+    const available=!invalidInfo&&!researchCritical;
+    const joined=c.combined_direction;
+    const robust=['UP','DOWN'].includes(joined);
+    const known=c.combined_known_direction;
+    const knownDirectional=['UP','DOWN'].includes(known);
+    const combinedScore=scoreText(c.scores?.combined);
+    const combinedConfirmed=robust&&c.confirmed_direction===joined;
+    const matchingReaction=(robust||knownDirectional)&&comparison?.direction===(robust?joined:known);
+    const opposingReaction=available&&matchingReaction&&contrary;
+    const alignedReaction=matchingReaction&&comparison?.status==='ALIGNED';
+    const flatReaction=matchingReaction&&comparison?.status==='FLAT';
+    const relationship={
+      SUPPORTED:['Wzmocnienie kierunku','Bieżące informacje wzmacniają ważoną wypadkową.'],
+      BACKGROUND_INTACT:['Utrzymanie tła','Łączna ocena zachowuje kierunek tła.'],
+      BACKGROUND_WEAKENED:['Osłabienie kierunku','Bieżący impuls przeciwny, lecz wypadkowa nadal po stronie tła.'],
+      OPPOSITE_EVIDENCE:['Zmiana kierunku informacyjnego','Ważona wypadkowa zmieniła znak względem tła.'],
+      REVERSAL_RISK:['Ryzyko zmiany kierunku','Przeciwne informacje mogą przeważyć tło; wynik jeszcze nierozstrzygnięty.'],
+      BACKGROUND_UNCERTAIN:['Niepewna wypadkowa','Brak jednoznacznego rozstrzygnięcia relacji obu horyzontów.'],
+      ACTIVE_IMPULSE:['Kierunek wypadkowy','Ważona wypadkowa wskazuje jedną stronę.'],
+      NO_RELIABLE_BACKGROUND:['Brak przewagi','Ważona ocena nie daje rozstrzygającej przewagi.']
+    }[c.state]||['Ocena relacji','Wypadkowa tła i bieżących informacji.'];
+    view.directionTitle='Wypadkowy kierunek informacyjny';
+    view.direction=!available?(invalidInfo?'WSTRZYMANY':'BRAK SYGNAŁU'):robust?directionLabel[joined]:joined==='NEUTRAL'?'NEUTRALNY':knownDirectional?'PRZEWAGA '+(known==='UP'?'WZROSTOWA':'SPADKOWA'):'NIEUSTALONY';
+    view.directionTone=available&&robust?tone(joined):'gray';
+    view.arrow=available&&robust?(joined==='UP'?'↑':'↓'):'';
+    view.hint=available?'Wypadkowa tła i impulsów: '+combinedScore+'. '+(robust?(combinedConfirmed?'Kierunek informacyjny, nie prognoza ceny.':'Przeliczona ocena, bez nowego potwierdzenia AI.'):joined==='NEUTRAL'?'Informacje równoważą się.':'Brak potwierdzenia; nierozstrzygnięty wpływ może zmienić znak.'):'Brak aktualnego potwierdzenia.';
+    view.confirmationValue=!available?'NIEAKTUALNE':opposingReaction?'RYNEK NIE POTWIERDZA':joined==='NEUTRAL'?'BRAK PRZEWAGI':!robust||!combinedConfirmed?'OGRANICZONA':suspended?'WCZEŚNIEJSZA ROZBIEŻNOŚĆ':alignedReaction?'REAKCJA ZGODNA':flatReaction?'BRAK WYRAŹNEJ REAKCJI':'NIEZWERYFIKOWANA CENĄ';
+    view.confirmationTone=opposingReaction?'red':available&&combinedConfirmed&&!suspended&&alignedReaction?'green':'gray';
+    view.verdict=available?relationship[0]:'Ocena nieaktualna';
+    view.verdictNote=available?relationship[1]:'Monitoring nie potwierdził aktualności oceny.';
+    view.verdictTone=available&&c.state==='OPPOSITE_EVIDENCE'?tone(joined):'gray';
+    view.fundNote=scoreText(c.scores?.fundamental)+' · tło 30 spółek';
+    view.dailyNote=scoreText(c.scores?.daily)+' · bieżące informacje';
+    view.impulseTitle='WERYFIKACJA REAKCJI RYNKU';
+    view.impulseValue=!available?'WSTRZYMANA':opposingReaction?'PRZECIWNA':suspended?'WCZEŚNIEJSZA ROZBIEŻNOŚĆ':alignedReaction?'ZGODNA':flatReaction?'BRAK RUCHU':!robust&&!knownDirectional?'BRAK KIERUNKU DO WERYFIKACJI':'NIEDOSTĘPNA';
+    view.impulseNote=available?reactionNote:'Ocena nieaktualna.';
+    view.impulseTone=opposingReaction?'red':available&&alignedReaction&&!suspended?'green':'gray';
+  }
+  if(hasContext&&run?.architecture==='hourly_information_v1'&&c.scoring_method!=='strength_cross_v2')view.hint+=' Wynik poprzedniej metodologii – nowa ocena po kolejnym cyklu.';
+  return view;
 }
 function setText(id,value){$(id).textContent=value}
 function setTone(id,value){$(id).dataset.tone=value}
 function render(data){
   const v=makeView(data);
   setText('quoteValue',v.quote);setText('quoteTime',v.quoteTime);
-  setText('directionText',v.direction);setText('directionArrow',v.arrow);setText('directionHint',v.hint);setTone('hero',v.directionTone);
+  setText('directionTitle',v.directionTitle);setText('directionText',v.direction);setText('directionArrow',v.arrow);setText('directionHint',v.hint);setTone('hero',v.directionTone);
   setText('confirmationValue',v.confirmationValue);setTone('confirmation',v.confirmationTone);
   setText('verdictValue',v.verdict);setText('verdictNote',v.verdictNote);setTone('verdict',v.verdictTone);
-  setText('fundValue',v.fundamental);setTone('fundCard',v.fundTone);
+  setText('fundValue',v.fundamental);setTone('fundCard',v.fundTone);setText('fundNote',v.fundNote);
   setText('dailyValue',v.daily);setText('dailyNote',v.dailyNote);setTone('dailyCard',v.dailyTone);
   setText('riskValue',v.risk);setTone('riskCard',v.riskTone);setText('unknownValue',v.unknown);
-  setText('impulseValue',v.impulseValue);setText('impulseNote',v.impulseNote);setTone('impulseCard',v.impulseTone);
+  setText('impulseTitle',v.impulseTitle);setText('impulseValue',v.impulseValue);setText('impulseNote',v.impulseNote);setTone('impulseCard',v.impulseTone);
   setText('monitorValue',v.status);setTone('monitorStatus',v.statusTone);
   setText('coverageValue',v.coverageValue);setText('coverageNote',v.coverageNote);
   setText('packetLabel',v.queueLabel);setText('queueValue',v.queueValue);setText('queueNote',v.queueNote);

@@ -142,6 +142,21 @@ class ImpulseTests(unittest.TestCase):
         self.assertEqual(p.observed_change(bars,self.t,self.at,"YM=F")["status"],"UNAVAILABLE_WINDOW")
         self.assertEqual(p.compare_market({"last_hour":{"status":"STALE_OR_MISSING_PRICE"}},"DOWN")["status"],"UNAVAILABLE")
 
+    def test_revised_market_comparison_uses_combined_not_daily(self):
+        aa=[{**a,"daily":"DOWN","daily_impact":1,"event_keys":["e"],"impulse_event_key":"e","combined":"UP","combined_impact":2} for a in self.aa]
+        sig={**self.signal(),"evidence":{**self.signal()["evidence"],"assessments":aa,"scoring_method":p.scoring.METHOD}}
+        with patch.object(p,"choose_event") as choose:
+            result=p.reaction_state(Mock(),sig,self.at,market={"last_hour":{"status":"OK","pct":.4}})
+        choose.assert_not_called()
+        self.assertEqual(result["market_comparison"]["status"],"ALIGNED")
+        self.assertEqual(result["market_comparison"]["direction"],"UP")
+        self.assertEqual(result["effective_direction"],"UP")
+    def test_revised_possible_absorption_does_not_invent_haircut(self):
+        sig={**self.signal(),"evidence":{**self.signal()["evidence"],"scoring_method":p.scoring.METHOD}}
+        with patch.object(p,"load_reaction",return_value={"status":"POSSIBLY_ABSORBED","factor":.5}):
+            state=p.reaction_state(Mock(),sig,self.at,market={"last_hour":{"status":"OK","pct":.4}})
+        self.assertEqual(state["raw_scores"],state["adjusted_scores"])
+        self.assertEqual(state["effective_direction"],"UP")
     def test_validation_all_30_and_weighted_output(self):
         tickers=[f"T{i:02}" for i in range(30)]
         fund={"roster":tickers,"rows":[{"ticker":x,"weight":1/30} for x in tickers]}

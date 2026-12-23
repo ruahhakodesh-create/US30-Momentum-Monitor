@@ -37,6 +37,35 @@ class HourlyTests(unittest.TestCase):
         out,*_=h.normalize(self.result,self.fund,self.docs,[],self.policy)
         self.assertEqual(len(out["assessments"]),30)
         self.assertEqual(out["assessments"][0]["daily"],"UNKNOWN")
+    def test_background_decides_when_daily_is_neutral(self):
+        for row in self.result["rows"].values():
+            row.update(f=2,d=0,c=0,basis="NO_MATERIAL_IMPULSE",impulse=None,evidence=[])
+        out,w,impact,events,missing=h.normalize(self.result,self.fund,self.docs,[],self.policy)
+        self.assertEqual(out["direction"],"UP")
+        self.assertEqual(out["proposed_direction"],"DOWN")
+        self.assertEqual(impact["daily"]["net"],0)
+        self.assertGreater(impact["combined"]["net"],0)
+    def test_background_can_dominate_an_opposite_daily_impulse(self):
+        for row in self.result["rows"].values():row.update(f=3,d=-1,c=2)
+        out,w,impact,events,missing=h.normalize(self.result,self.fund,self.docs,[],self.policy)
+        self.assertEqual(out["direction"],"UP")
+        self.assertLess(impact["daily"]["net"],0)
+        self.assertGreater(impact["combined"]["net"],0)
+    def test_inconsistent_combined_grade_does_not_invent_new_score(self):
+        for row in self.result["rows"].values():row.update(f=3,d=-2,c=-1)
+        out,w,impact,events,missing=h.normalize(self.result,self.fund,self.docs,[],self.policy)
+        self.assertEqual(out["direction"],"NO_DATA")
+        self.assertAlmostEqual(impact["combined"]["unknown_bound"],1)
+        self.assertAlmostEqual(impact["daily"]["unknown_bound"],0)
+        self.assertEqual(len(missing),30)
+        self.assertEqual(out["assessments"][0]["scoring_consistency"],"INCONSISTENT")
+    def test_new_method_requires_three_independent_reasons(self):
+        form=h.schema(self.roster,self.docs,[])
+        props=form["schema"]["$defs"]["row"]["required"]
+        self.assertTrue(all(k in props for k in ("fr","dr","cr")))
+        self.result["rows"][self.roster[0]]["dr"]=""
+        out,*_=h.normalize(self.result,self.fund,self.docs,[],self.policy)
+        self.assertEqual(out["assessments"][0]["daily"],"UNKNOWN")
     def test_schema_reference_choices_and_all_tickers(self):
         form=h.schema(self.roster,self.docs,[])
         self.assertTrue(form["strict"])

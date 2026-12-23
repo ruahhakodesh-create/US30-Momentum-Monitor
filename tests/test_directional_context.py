@@ -50,6 +50,20 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(out["weight_date"],"2026-12-21")
         self.assertEqual(out["confirmed_direction"],"NO_DATA")
         self.assertEqual(signal["evidence"]["index_weights"],W)
+    def test_revised_background_and_opposing_daily_do_not_block_combined(self):
+        a=rows(d="DOWN",base="VERIFIED_IMPULSE")
+        for x in a:x.update(fundamental_impact=3,daily_impact=1,combined="UP",combined_impact=2)
+        out=c.evaluate(a,W,confirmed="UP",scoring_method=c.scoring.METHOD)
+        self.assertEqual((out["bias"],out["state"],out["combined_direction"]),("UP","BACKGROUND_WEAKENED","UP"))
+        for x in a:x.update(fundamental_impact=1,daily_impact=3,combined="DOWN",combined_impact=2)
+        out=c.evaluate(a,W,confirmed="DOWN",scoring_method=c.scoring.METHOD)
+        self.assertEqual((out["bias"],out["state"]),("DOWN","OPPOSITE_EVIDENCE"))
+    def test_revised_uncertainty_is_combined_not_daily(self):
+        a=rows(d="UP",base="VERIFIED_IMPULSE")
+        for x in a[:10]:x.update(combined="UNKNOWN",combined_impact=None)
+        out=c.evaluate(a,W,confirmed="UP",scoring_method=c.scoring.METHOD)
+        self.assertAlmostEqual(out["unknown_weight"],1/3)
+        self.assertEqual(out["combined_known_direction"],"UP")
     def test_snapshot_keeps_original_time(self):
         s={"id":"old","asof":"2026-12-21T19:04:00+00:00","direction":"NO_DATA","risk":"HIGH","evidence":{"assessments":rows(),"index_weights":W}}
         out=c.snapshot(s,{"unclassified_total":400},checked_at="2026-12-22T08:30:00+00:00")
