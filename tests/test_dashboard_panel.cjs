@@ -62,4 +62,25 @@ assert.equal(v.quote,'—');assert.equal(v.queueValue,'—');assert.equal(v.anal
 v=ctx.view({...data,directionalContext:{...data.directionalContext,confirmed_direction:'UP'},impulse:{effectiveDirection:'UP',status:'ALIGNED_REACTION'},run:{...data.run,status:'BACKLOG',researchDeferred:true,highPriority:4}});
 assert.equal(v.status,'Weryfikacja ograniczona');assert.equal(v.direction,'BRAK SYGNAŁU');assert.equal(v.verdict,'Ryzyko nierozstrzygnięte');
 v=ctx.view({...data,directionalContext:{...data.directionalContext,combined_direction:'DOWN'}});assert.equal(v.direction,'SPADKOWY');assert.equal(v.impulseValue,'NIEUSTALONY');
+// A weak agreement among known facts is an explicitly unconfirmed warning,
+ // never a confirmed impulse or a forecast. Test mixed and stale contexts.
+const weak={...data,directionalContext:{...data.directionalContext,bias:'NEUTRAL',state:'REVERSAL_RISK',
+  daily_direction:'NO_DATA',combined_direction:'NO_DATA',confirmed_direction:'NO_DATA',unknown_weight:.1648,
+  scores:{daily:{net:-.0208,unknown_bound:.1648},combined:{net:-.0034,unknown_bound:.1648}}},
+  run:{...data.run,status:'OK',architecture:'hourly_information_v1'}};
+v=ctx.view(weak);
+assert.equal(v.direction,'WSTĘPNIE SPADKOWY');assert.equal(v.confirmationValue,'NIEWYSTARCZAJĄCE');
+assert.equal(v.directionTone,'red');assert.equal(v.impulseValue,'NIEUSTALONY');assert.match(v.unknown,/16,48/);
+assert.equal(v.verdict,'Możliwe odwrócenie');ctx.render(weak);
+assert.equal(elements.get('confirmationValue').textContent,'NIEWYSTARCZAJĄCE');
+v=ctx.view({...weak,directionalContext:{...weak.directionalContext,scores:{daily:{net:.02},combined:{net:-.01}}}});
+assert.equal(v.direction,'NIEJEDNOZNACZNY');assert.equal(v.directionTone,'gray');assert.equal(v.confirmationValue,'NIEUSTALONE');
+v=ctx.view({...weak,run:{...weak.run,status:'BUDGET_LIMIT'}});
+assert.equal(v.direction,'WSTRZYMANY');assert.equal(v.directionTone,'gray');assert.equal(v.confirmationValue,'NIEAKTUALNE');assert.match(v.hint,/Ostatnia ocena: spadkowy/);
+v=ctx.view({...weak,directionalContext:{...weak.directionalContext,scores:{daily:{net:0},combined:{net:-.01}}}});
+assert.equal(v.direction,'BRAK SYGNAŁU');
+v=ctx.view({...weak,directionalContext:{...weak.directionalContext,scores:{daily:{net:.02},combined:{net:.01}}}});
+assert.equal(v.direction,'WSTĘPNIE WZROSTOWY');assert.equal(v.confirmationValue,'NIEWYSTARCZAJĄCE');
+v=ctx.view({...weak,directionalContext:{...weak.directionalContext,confirmed_direction:'DOWN',combined_direction:'DOWN',daily_direction:'DOWN'},impulse:{effectiveDirection:'DOWN',status:'ALIGNED_REACTION'}});
+assert.equal(v.direction,'SPADKOWY');assert.equal(v.confirmationValue,'POTWIERDZONE');assert.equal(v.impulseValue,'SPADKOWY');
 console.log('PASS clear two-horizon dashboard, actual risk, empty data, reversal warning, paused/stale/budget/live states, safe sources');

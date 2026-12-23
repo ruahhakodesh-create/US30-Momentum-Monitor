@@ -5,6 +5,8 @@
 - Zero płatnych wywołań Exa, web search, Luna, klasyfikatorów i weryfikatorów. Żadnej kolejki płatnej weryfikacji. Limit aplikacji 1,44 USD/dzień (bez podwyższenia) i maksymalnie 0,75 USD rezerwacji na wywołanie, faktyczna rezerwacja liczona według dokładnej liczby tokenów. Domyślnie pełny materiał raz na sesję, następnie wszystkie nowe lub zmienione rekordy oraz poprzednia kompletna ocena i pełne dostępne aktywne teksty. Brak semantycznego filtra; ponowna pełna paczka co godzinę wyłącznie po ustawieniu hourly_data_policy.full_each_hour=true. Przy rzeczywistym braku budżetu jawny błąd, nie obcinanie materiału.
 - AI sam analizuje dwa horyzonty, wpływ na każdą spółkę i ryzyko odwrócenia; Python oblicza ważone wyniki i sprawdza dowody. Brak wiadomości istotnej przy działających kanałach nie jest blokadą. Nie wymusza się sygnału i nie uznaje nagłówków za potwierdzone fakty. Ceny wyłącznie do wag i niezależnej kontroli reakcji rynku.
 
+- Dashboard odróżnia wstępny kierunek znanych przesłanek od jego potwierdzenia. Wstępną przewagę pokazuje tylko przy zgodnym znaku ważonego bilansu bieżącego i łącznego; nie zmienia zapisanej decyzji, wymogu przewagi ponad niepewność ani kontroli reakcji rynku. Przeciwne znaki oznaczają niejednoznaczność. Przy nieaktualnej ocenie pokazuje jedynie ostatni kierunek jako historyczny.
+
 Poniższe sekcje dokumentują poprzednią architekturę. Nie stanowią instrukcji operacyjnych dla nowego kolektora `monitor/hourly_monitor.py`; żaden wcześniejszy płatny etap nie jest uruchamiany.
 
 ---
