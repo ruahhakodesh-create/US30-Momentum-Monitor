@@ -9,7 +9,7 @@ def main():
     runid=os.getenv("GITHUB_RUN_ID","local-"+stamp())+"-"+os.getenv("GITHUB_RUN_ATTEMPT","1")+"-"+a.mode
     at=stamp();summary={};status="OK"
     try:
-        # External dispatch can still arrive every 15 minutes; duplicates
+        # Delayed/retried scheduled runs may overlap a claimed hour. Duplicates
         # and outside-window market runs exit before collectors or paid APIs.
         if a.mode=="market" and not h.claim(db):print("HOURLY_SKIP",flush=True);return
         if a.mode=="weights":

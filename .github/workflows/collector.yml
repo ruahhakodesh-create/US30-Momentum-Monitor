@@ -1,13 +1,14 @@
 name: US30 collector
 on:
-  workflow_dispatch:
-    inputs:
-      mode:
-        description: Collector mode
-        type: choice
-        options: [check, all, daily, market, weights]
-        default: check
-  # Scheduling is enabled only after a successful manual integration test.
+  schedule:
+    # Warsaw wall-clock time, including CET/CEST. Avoid the busy top of the hour.
+    - cron: '7 9-20 * * 1-5'
+      timezone: Europe/Warsaw
+    - cron: '30 8 * * 1-5'
+      timezone: Europe/Warsaw
+    - cron: '30 13 * * 1-5'
+      timezone: Europe/Warsaw
+  # No workflow_dispatch: obsolete cron-job.org requests cannot launch this collector.
 permissions:
   contents: read
 concurrency:
@@ -19,10 +20,21 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Select scheduled collector mode
+        id: mode
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          python3 - <<'PYCODE'
+          import os
+          modes={"7 9-20 * * 1-5":"market","30 8 * * 1-5":"weights","30 13 * * 1-5":"daily"}
+          mode=modes[os.environ["SCHEDULE"]]
+          with open(os.environ["GITHUB_OUTPUT"],"a") as out:out.write("mode="+mode+"\n")
+          PYCODE
       - name: Check hourly slot before setup
         id: slot
         env:
-          MODE: ${{ inputs.mode }}
+          MODE: ${{ steps.mode.outputs.mode }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
         run: |
@@ -64,5 +76,5 @@ jobs:
           FMP_API_KEY: ${{ secrets.FMP_API_KEY }}
           BLS_API_KEY: ${{ secrets.BLS_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          MODE: ${{ inputs.mode }}
+          MODE: ${{ steps.mode.outputs.mode }}
         run: python -m monitor.run --mode "$MODE"
