@@ -278,9 +278,14 @@ def normalize(result,fund,docs,headlines,policy):
         rows.append({"ticker":ticker,"fundamental":fs,"fundamental_impact":fi,"daily":ds,"daily_impact":di,"combined":cs,"combined_impact":ci,
                      "daily_basis":basis or "SOURCE_GAP","information_transport":transport,"event_keys":refs,"impulse_event_key":imp,
                      "blocking_event_keys":[m.digest(heads[h]) for h in blockers],
-                     "fundamental_reason":str(a.get("fr") or a.get("r") or "Brak udokumentowanej oceny.")[:300],
-                     "daily_reason":str(a.get("dr") or a.get("r") or "Brak udokumentowanej oceny.")[:300] if not bad else "Brak wystarczającego potwierdzenia źródłowego.",
-                     "combined_reason":str(a.get("cr") or a.get("r") or "Brak udokumentowanej oceny.")[:300] if not bad else "Wpływ bieżący nierozstrzygnięty."})
+                     "scoring_relation":relation,"scoring_consistency":consistency,
+                     "fundamental_reason":fr[:300] or "Brak samodzielnego uzasadnienia tła.",
+                     "daily_reason":dr[:300] if not bad else "Brak wystarczającego potwierdzenia źródłowego lub uzasadnienia siły.",
+                     "combined_reason":("Oceny siły i wypadkowej są niespójne; nie wymuszono punktacji." if consistency=="INCONSISTENT" else
+                         "Wpływ obu horyzontów nierozstrzygnięty. "+cr[:200] if combined is None else
+                         "Brak netto nowego impulsu; zachowano udokumentowane tło." if relation=="BACKGROUND_ONLY" else
+                         "Neutralne tło; zachowano bieżącą ocenę." if relation=="DAILY_ONLY" else
+                         "Porównywalne przeciwne kategorie siły równoważą się." if relation=="BALANCED_OPPOSITION" else cr[:300])})
     out={**result,"assessments":rows,"change_event_keys":list(dict.fromkeys(k for a in rows for k in a["event_keys"]))}
     for key in ("headline","reason","fundamental_summary","daily_summary","invalidation"):
         if not isinstance(out.get(key),str) or not out[key].strip():out[key]="Brak rozstrzygniętej oceny."
