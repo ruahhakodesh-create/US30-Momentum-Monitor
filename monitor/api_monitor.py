@@ -110,6 +110,10 @@ def api_request(db,model,stage,instructions,data,max_output,search_calls=0,respo
           "max_output_tokens":max_output,
           "reasoning":{"effort":"medium" if model==SOL else "low"},
           "text":{"format":{"type":"json_object"}}}
+    uncached=stage=="hourly_analysis" and not search_calls
+    if uncached:
+        # Hourly packets change; explicit mode without breakpoints disables paid cache writes.
+        body["prompt_cache_options"]={"mode":"explicit"}
     if response_schema is not None:
         body["text"]["format"]=response_schema
     if stage=="materiality_gate":
@@ -148,7 +152,7 @@ def api_request(db,model,stage,instructions,data,max_output,search_calls=0,respo
                     input_bound=local;count_method="local_o200k_with_buffer"
             except Exception:
                 pass
-    reserve=api_billing.reserve(model,input_bound,max_output,search_calls)
+    reserve=api_billing.reserve(model,input_bound,max_output,search_calls,uncached=uncached)
     if search_calls:
         # Preserve joint reservation until the first search settles.
         format_input=input_bound-search_calls*25000+8*max_output+12000
@@ -196,8 +200,8 @@ def api_request(db,model,stage,instructions,data,max_output,search_calls=0,respo
     usage=answer.get("usage") or {}
     outputs=answer.get("output") or []
     searches=sum(x.get("type")=="web_search_call" for x in outputs)
-    cost=api_billing.settled_cost(model,usage,searches)
-    billing={"billing_method":api_billing.METHOD,"input_count_method":count_method,"reserved_input_tokens":input_bound}
+    cost=api_billing.settled_cost(model,usage,searches,uncached=uncached)
+    billing={"billing_method":api_billing.METHOD,"input_count_method":count_method,"reserved_input_tokens":input_bound,"cache_policy":"none" if uncached else "implicit"}
     reason=str((answer.get("incomplete_details") or {}).get("reason") or "unknown")
     if not re.fullmatch(r"[a-zA-Z0-9_]{1,100}",reason):reason="unknown"
     record("COMPLETED" if answer.get("status")=="completed" else "INCOMPLETE",

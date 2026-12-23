@@ -88,7 +88,7 @@ jobs:
           body={"model":h.MODEL,"instructions":h.PROMPT,"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Zwróć jeden obiekt JSON zgodny z instrukcją. Poniżej dane wejściowe w formacie JSON:\n"+json.dumps(data,ensure_ascii=False,separators=(",",":"))}]}],"reasoning":{"effort":"medium"},"text":{"format":h.schema(f["roster"],docs,headlines)}}
           n=m.count_analysis_input(body)
           assert n and n>0
-          reserve=api_billing.reserve(h.MODEL,n,h.MAX_OUTPUT)
+          reserve=api_billing.reserve(h.MODEL,n,h.MAX_OUTPUT,uncached=True)
           print("LIVE_COMPACT_PACKET",len(json.dumps(data,ensure_ascii=False,separators=(",",":")).encode()),"EXACT_TOKENS",n,"RESERVE",reserve,flush=True)
           assert omitted==0, "No captured material may be omitted"
           print("LIVE_SOURCE_COVERAGE",sum(d.get("source_kind")=="ORIGINAL_TEXT" for d in docs),sum(d.get("source_kind")=="SOURCE_EXTRACT" for d in docs),sum(d.get("source_kind")=="PUBLISHER_HEADLINE" for d in docs),len(headlines),flush=True)

@@ -12,6 +12,11 @@ class BillingMathTests(unittest.TestCase):
         self.assertLess(b.reserve(SOL,89569,10000),.602503)
         self.assertGreater(b.reserve(SOL,89569,10000),.259662)
 
+    def test_hourly_uncached_reserve(self):
+        self.assertEqual(b.reserve(SOL,208601,12000,uncached=True),.54221)
+        self.assertEqual(b.settled_cost(SOL,{'input_tokens':208601,'output_tokens':6000},uncached=True),.477202)
+        self.assertLess(b.reserve(SOL,208601,12000,uncached=True),.558638)
+
     def test_actual_recorded_cache_write(self):
         usage={'input_tokens':89569,'output_tokens':7662,'input_tokens_details':{'cached_tokens':0,'cache_write_tokens':80426,'cache_write_tokens_details':{'ttl_12h_tokens':0,'ttl_30m_tokens':80426}}}
         self.assertEqual(b.settled_cost(SOL,usage),.295971)

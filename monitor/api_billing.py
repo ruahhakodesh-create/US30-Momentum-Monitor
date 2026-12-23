@@ -23,10 +23,10 @@ def rates(model, tokens):
     return ip, op, hit, ip*D("1.25"), ip*D("2.5")
 
 
-def reserve(model, input_tokens, max_output, search_calls=0):
+def reserve(model, input_tokens, max_output, search_calls=0, uncached=False):
     """Upper bound for a tool-free request; preserve existing safety margin."""
-    _, op, _, write30, _ = rates(model, input_tokens)
-    cost = (input_tokens*write30 + max_output*op)/D(1000000) + search_calls*D(".01") + D(".005")
+    ip, op, _, write30, _ = rates(model, input_tokens)
+    cost = (input_tokens*(ip if uncached else write30) + max_output*op)/D(1000000) + search_calls*D(".01") + D(".005")
     return float(cost.quantize(D(".00001"), rounding=ROUND_CEILING))
 
 
@@ -34,7 +34,7 @@ def is_count(v):
     return type(v) is int and v >= 0
 
 
-def settled_cost(model, usage, searches=0):
+def settled_cost(model, usage, searches=0, uncached=False):
     """Measured token consumption priced by cache class. None retains reserve."""
     if not isinstance(usage, dict):
         return None
@@ -45,7 +45,7 @@ def settled_cost(model, usage, searches=0):
     details = usage.get("input_tokens_details")
     # No cache breakdown: do not claim a discount. The request uses the
     # default 30-minute lifetime; treat all input as potential writes.
-    in_cost = n*write30
+    in_cost = n*(ip if uncached else write30)
     if isinstance(details, dict):
         hit = details.get("cached_tokens", 0)
         wr = details.get("cache_write_tokens", 0)

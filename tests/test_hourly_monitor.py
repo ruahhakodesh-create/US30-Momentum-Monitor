@@ -54,6 +54,15 @@ class HourlyTests(unittest.TestCase):
         other={**row,"id":"c","payload":{**row["payload"],"publisher":"AP News"}}
         self.assertEqual(len(h.sorted_rows([row,duplicate,other])),2)
         self.assertEqual(sorted(len(r["aliases"]) for r in h.sorted_rows([row,duplicate,other])),[1,2])
+    def test_tabular_packet_preserves_all_source_fields(self):
+        rows=[{**self.docs[0],"aliases":[]},{"id":"H2","title":"Full headline","snippet":"Full snippet","aliases":[{"publisher":"Reuters","feed":"world","theme":"macro","time":"2026-12-23"}]}]
+        packed=h.pack_news(rows)
+        self.assertEqual(len(packed["rows"]),len(rows))
+        for original, row in zip(rows,packed["rows"]):
+            decoded=dict(zip(packed["columns"],row))
+            self.assertEqual({k:decoded[k] for k in h.compact_news(original)},h.compact_news(original))
+        self.assertEqual(h.MAX_OUTPUT,12000)
+        self.assertGreater(h.INCREMENTAL_MAX_OUTPUT,6000)
     def test_all_new_and_changed_information_reaches_model(self):
         d={**self.docs[0],"aliases":[]}
         head={"id":"H1","title":"Anything from a source","url":"https://example.com/head","aliases":[]}
