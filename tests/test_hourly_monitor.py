@@ -41,14 +41,17 @@ class HourlyTests(unittest.TestCase):
         form=h.schema(self.roster,self.docs,[])
         self.assertTrue(form["strict"])
         self.assertEqual(form["schema"]["properties"]["rows"]["required"],self.roster)
-        self.assertEqual(form["schema"]["$defs"]["row"]["properties"]["evidence"]["items"]["enum"],["D0"])
-    def test_compact_packet_and_material_title_selection(self):
-        rows=h.fundamentals(self.fund)
-        self.assertEqual(len(rows),30)
-        self.assertNotIn("info",rows[0])
-        self.assertEqual(rows[0]["eps"][0][1],2)
-        self.assertTrue(h.trusted_report({"payload":{"publisher":"Reuters","title":"Congress passes restrictions on chip exports","url":"https://news.google.com/rss/articles/test"}}))
-        self.assertFalse(h.material_candidate({"payload":{"title":"Five stocks to buy right now"}}))
+        self.assertEqual(form["schema"]["$defs"]["row"]["properties"]["evidence"]["items"]["type"],"string")
+    def test_complete_packet_does_not_filter_titles_or_financial_fields(self):
+        pack=h.fundamentals(self.fund)
+        self.assertEqual(len(pack["rows"]),30)
+        self.assertEqual(pack["rows"][0]["eps_trend"][0], [2])
+        self.assertTrue(h.material_candidate({"payload":{"title":"Five stocks to buy right now"}}))
         self.assertTrue(h.material_candidate({"payload":{"title":"Congress passes restrictions on chip exports"}}))
-        self.assertTrue(h.material_candidate({"payload":{"title":"Company announcement","source_type":"OFFICIAL"}}))
+        self.assertTrue(h.trusted_report({"payload":{"publisher":"Reuters","title":"Congress passes restrictions on chip exports","url":"https://news.google.com/rss/articles/test"}}))
+        row={"id":"a","published_at":self.at.isoformat(),"payload":{"title":"A new event without keywords","publisher":"Reuters","url":"https://example.com/a","snippet":"Details from the source","theme":"a"}}
+        duplicate={**row,"id":"b","payload":{**row["payload"],"theme":"b"}}
+        other={**row,"id":"c","payload":{**row["payload"],"publisher":"AP News"}}
+        self.assertEqual(len(h.sorted_rows([row,duplicate,other])),2)
+        self.assertEqual(sorted(len(r["aliases"]) for r in h.sorted_rows([row,duplicate,other])),[1,2])
 if __name__=="__main__":unittest.main()

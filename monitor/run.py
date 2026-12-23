@@ -4,7 +4,7 @@ from .common import DB,stamp,now
 from . import hourly_monitor as h, analysis_window
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument("--mode",choices=["daily","market","all","check"],required=True)
+    parser.add_argument("--mode",choices=["daily","market","all","check","weights"],required=True)
     a=parser.parse_args();db=DB()
     runid=os.getenv("GITHUB_RUN_ID","local-"+stamp())+"-"+os.getenv("GITHUB_RUN_ATTEMPT","1")+"-"+a.mode
     at=stamp();summary={};status="OK"
@@ -12,7 +12,12 @@ def main():
         # External dispatch can still arrive every 15 minutes; duplicates
         # and outside-window market runs exit before collectors or paid APIs.
         if a.mode=="market" and not h.claim(db):print("HOURLY_SKIP",flush=True);return
-        if a.mode in ("daily","all"):
+        if a.mode=="weights":
+            from . import morning_weights
+            if not morning_weights.due(now()):return
+            summary["morning_weights"]=morning_weights.refresh(db)
+            status="OK" if summary["morning_weights"].get("status") in ("OK","ALREADY_REFRESHED","ALREADY_ATTEMPTED") else "PARTIAL"
+        elif a.mode in ("daily","all"):
             from .daily import run_daily
             day=now().astimezone(analysis_window.WARSAW).date().isoformat()
             if now().astimezone(analysis_window.WARSAW).weekday()<5 and (h.m.control(db,"hourly_daily") or {}).get("day")!=day:

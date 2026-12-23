@@ -5,7 +5,7 @@ on:
       mode:
         description: Collector mode
         type: choice
-        options: [check, all, daily, market]
+        options: [check, all, daily, market, weights]
         default: check
   # Scheduling is enabled only after a successful manual integration test.
 permissions:
