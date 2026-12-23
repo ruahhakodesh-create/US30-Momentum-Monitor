@@ -122,7 +122,7 @@ select 'PASS cost-first budget policy' as result;
 
 truncate public.api_calls;
 \ir ../db/hourly_policy.sql
-do $
+do $$
 declare
   trial_day date := (now() at time zone 'Europe/Warsaw')::date;
   daily_cap numeric := case trial_day when date '2026-12-23' then 4.50 when date '2026-12-24' then 5.00 else 1.44 end;
@@ -139,5 +139,5 @@ begin
   insert into public.api_calls(created_at,stage,model,reserve_usd,cost_usd)
     values(now()-interval '2 days','analysis','gpt-6.2-sol',lifetime_cap-.27,lifetime_cap-.27);
   if public.monitor_api_remaining()<>.25 then raise exception 'Hourly lifetime cap'; end if;
-end $;
+end $$;
 select 'PASS single hourly Sol and guarded date-dependent budget' as result;
