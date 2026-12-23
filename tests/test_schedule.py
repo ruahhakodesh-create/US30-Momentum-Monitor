@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 import unittest
-from monitor.schedule import UTC_MODES, due, mode_for
+from monitor.schedule import DISPATCH_MODES, due, mode_for
 
 def utc(month, day, hour, minute):
     return datetime(2026,month,day,hour,minute,tzinfo=timezone.utc)
@@ -8,7 +8,7 @@ def utc(month, day, hour, minute):
 class ScheduleTests(unittest.TestCase):
     def test_exactly_12_market_slots_winter_and_summer(self):
         for month,day in [(12,23),(7,22)]:
-            hours=[h for h in range(7,20) if due("market",utc(month,day,h,37))]
+            hours=[h for h in range(7,20) if due("market",utc(month,day,h,0))]
             self.assertEqual(len(hours),12)
             self.assertEqual(hours, list(range(8,20)) if month==12 else list(range(7,19)))
     def test_daily_starts_no_earlier_than_polish_1330(self):
@@ -20,11 +20,13 @@ class ScheduleTests(unittest.TestCase):
         self.assertTrue(due("weights",utc(12,23,7,30)))
         self.assertTrue(due("weights",utc(7,22,6,30)))
     def test_weekend_and_late_night_are_blocked(self):
-        for mode in UTC_MODES.values():
+        for mode in DISPATCH_MODES:
             self.assertFalse(due(mode,utc(12,26,12,30)))
             self.assertFalse(due(mode,utc(12,23,22,30)))
-    def test_known_schedule_modes_only(self):
-        for expression,mode in UTC_MODES.items():
-            self.assertEqual(mode_for(expression),mode)
-        with self.assertRaises(ValueError):mode_for("","workflow_dispatch")
-        self.assertEqual(mode_for("","push"),"market")
+    def test_known_dispatch_modes_only(self):
+        for mode in DISPATCH_MODES:
+            self.assertEqual(mode_for(mode),mode)
+        for event in ("schedule","push"):
+            with self.assertRaises(ValueError):mode_for("market",event)
+        for mode in ("all","check",""):
+            with self.assertRaises(ValueError):mode_for(mode)

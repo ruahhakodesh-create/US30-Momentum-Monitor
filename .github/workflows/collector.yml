@@ -1,14 +1,13 @@
 name: US30 collector
 on:
-  schedule:
-    # Plain UTC expressions: cover CET and CEST; Python skips unused slots.
-    - cron: '37 7-19 * * 1-5'
-    - cron: '30 6,7 * * 1-5'
-    - cron: '30 11,12 * * 1-5'
-  push:
-    branches: [main]
-    paths: ['.github/workflows/collector.yml']
-  # No workflow_dispatch: obsolete cron-job.org requests cannot launch this collector.
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Collector mode
+        required: true
+        type: choice
+        options: [market, daily, weights]
+  # Recurring trigger is cron-job.org, not GitHub's unreliable schedule.
 permissions:
   contents: read
 concurrency:
@@ -16,21 +15,20 @@ concurrency:
   cancel-in-progress: false
 jobs:
   collect:
-    if: github.event_name == 'schedule' || (github.event_name == 'push' && (github.event.head_commit.message == 'Restore UTC US30 schedule and run free release check' || github.event.head_commit.message == 'Authorize bounded US30 two-day budget trial'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Select scheduled collector mode
+      - name: Validate requested collector mode
         id: mode
         env:
-          SCHEDULE: ${{ github.event.schedule }}
+          INPUT_MODE: ${{ inputs.mode }}
           EVENT: ${{ github.event_name }}
         run: |
           python3 - <<'PYCODE'
           import os
           from monitor.schedule import mode_for
-          mode=mode_for(os.environ.get("SCHEDULE",""),os.environ["EVENT"])
+          mode=mode_for(os.environ["INPUT_MODE"],os.environ["EVENT"])
           with open(os.environ["GITHUB_OUTPUT"],"a") as out:out.write("mode="+mode+"\n")
           PYCODE
       - name: Check hourly slot before setup
@@ -79,26 +77,4 @@ jobs:
           BLS_API_KEY: ${{ secrets.BLS_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           MODE: ${{ steps.mode.outputs.mode }}
-          EVENT: ${{ github.event_name }}
-          RELEASE_MESSAGE: ${{ github.event.head_commit.message }}
-        run: |
-          python - <<'PYCODE'
-          import os,sys
-          from monitor.common import DB
-          from monitor.run import main
-          if os.environ["EVENT"]=="push" and os.environ.get("RELEASE_MESSAGE")=="Authorize bounded US30 two-day budget trial":
-              from datetime import datetime
-              from zoneinfo import ZoneInfo
-              if datetime.now(ZoneInfo("Europe/Warsaw")).date().isoformat() not in ("2026-12-23","2026-12-24"):
-                  sys.exit(0)
-          elif os.environ["EVENT"]=="push":
-              # One-time proof of the free path, without paid generation.
-              from monitor import hourly_monitor as h, api_billing
-              room=float(DB().rpc("monitor_api_remaining"))
-              minimum=api_billing.reserve(h.MODEL,0,min(h.MAX_OUTPUT,h.INCREMENTAL_MAX_OUTPUT),uncached=True)
-              if room>=minimum:
-                  print("RELEASE_CHECK_SKIPPED_PAID_CAPACITY",flush=True)
-                  sys.exit(0)
-          sys.argv=["monitor.run","--mode",os.environ["MODE"]]
-          main()
-          PYCODE
+        run: python -m monitor.run --mode "$MODE"
