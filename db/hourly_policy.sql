@@ -1,10 +1,11 @@
 -- Single hourly, tool-free Sol inference. All earlier paid stages disabled.
--- Existing overall lifetime ceiling remains; daily cap is for all calls today.
+-- Temporary Warsaw-date trial: Dec 23 $4.50/day, Dec 24 $5.00/day, $16.50 cumulative.
+-- Outside the trial, original $1.44 daily and $10 cumulative caps apply automatically.
 create or replace function public.monitor_api_remaining()
 returns numeric language sql stable security invoker set search_path='' as $$
  select greatest(0, least(
-   10 - (select coalesce(sum(coalesce(cost_usd,reserve_usd)),0) from public.api_calls),
-   1.44 - (select coalesce(sum(coalesce(cost_usd,reserve_usd)),0) from public.api_calls
+   (case when (now() at time zone 'Europe/Warsaw')::date in (date '2026-12-23', date '2026-12-24') then 16.50 else 10 end) - (select coalesce(sum(coalesce(cost_usd,reserve_usd)),0) from public.api_calls),
+   (case (now() at time zone 'Europe/Warsaw')::date when date '2026-12-23' then 4.50 when date '2026-12-24' then 5.00 else 1.44 end) - (select coalesce(sum(coalesce(cost_usd,reserve_usd)),0) from public.api_calls
            where created_at >= date_trunc('day',now() at time zone 'Europe/Warsaw') at time zone 'Europe/Warsaw')
  ));
 $$;

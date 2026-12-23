@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   collect:
-    if: github.event_name == 'schedule' || (github.event_name == 'push' && github.event.head_commit.message == 'Restore UTC US30 schedule and run free release check')
+    if: github.event_name == 'schedule' || (github.event_name == 'push' && (github.event.head_commit.message == 'Restore UTC US30 schedule and run free release check' || github.event.head_commit.message == 'Authorize bounded US30 two-day budget trial'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -80,12 +80,18 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           MODE: ${{ steps.mode.outputs.mode }}
           EVENT: ${{ github.event_name }}
+          RELEASE_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           python - <<'PYCODE'
           import os,sys
           from monitor.common import DB
           from monitor.run import main
-          if os.environ["EVENT"]=="push":
+          if os.environ["EVENT"]=="push" and os.environ.get("RELEASE_MESSAGE")=="Authorize bounded US30 two-day budget trial":
+              from datetime import datetime
+              from zoneinfo import ZoneInfo
+              if datetime.now(ZoneInfo("Europe/Warsaw")).date().isoformat() not in ("2026-12-23","2026-12-24"):
+                  sys.exit(0)
+          elif os.environ["EVENT"]=="push":
               # One-time proof of the free path, without paid generation.
               from monitor import hourly_monitor as h, api_billing
               room=float(DB().rpc("monitor_api_remaining"))
