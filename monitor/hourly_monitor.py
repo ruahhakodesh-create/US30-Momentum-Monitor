@@ -246,7 +246,7 @@ def run(db,runid,mode):
             stored={"id":sid,"asof":stamp(),"direction":out["direction"],"strength":out["strength"],"risk":out["risk"],
                     "headline":out["headline"][:500],"reason":out["reason"][:1800],
                     "sources":list(dict.fromkeys(u for e in events for u in e["sources"])),
-                    "evidence":{"methodology":VERSION,"model":m.LUNA,"fundamental_day":fund["day"],"weight_date":fund["weight_date"],
+                    "evidence":{"methodology":impulse.VERSION,"architecture":VERSION,"model":m.LUNA,"fundamental_day":fund["day"],"weight_date":fund["weight_date"],
                                 "weight_source":fund.get("weight_source"),"index_weights":weights,"assessments":out["assessments"],
                                 "weighted":w,"weighted_impact":impact,"active_events":events,
                                 "fundamental_summary":out["fundamental_summary"],"daily_summary":out["daily_summary"],"invalidation":out["invalidation"]}}
