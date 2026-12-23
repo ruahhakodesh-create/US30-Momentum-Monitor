@@ -54,4 +54,18 @@ class HourlyTests(unittest.TestCase):
         other={**row,"id":"c","payload":{**row["payload"],"publisher":"AP News"}}
         self.assertEqual(len(h.sorted_rows([row,duplicate,other])),2)
         self.assertEqual(sorted(len(r["aliases"]) for r in h.sorted_rows([row,duplicate,other])),[1,2])
+    def test_all_new_and_changed_information_reaches_model(self):
+        d={**self.docs[0],"aliases":[]}
+        head={"id":"H1","title":"Anything from a source","url":"https://example.com/head","aliases":[]}
+        data={"session_start":self.at.isoformat(),"companies":{"rows":[{"ticker":t,"weight":1/30} for t in self.roster]},"documents":[d],"headline_only":[head]}
+        full,ds,hs,cur,n=h.incremental_packet(data,[d],[head],None,{})
+        self.assertEqual(full,data);self.assertEqual(n,0)
+        cur["id"]="old"
+        prior={"id":"old","asof":self.at.isoformat(),"direction":"NO_DATA","risk":"HIGH","headline":"Test","reason":"Test","evidence":{"assessments":[{"ticker":t} for t in self.roster],"active_events":[{"event_key":d["key"]}]}}
+        fresh={**head,"id":"H2","title":"New source report"}
+        pack,ds,hs,cur,n=h.incremental_packet(data,[d],[head,fresh],prior,cur)
+        self.assertEqual(ds,[d]);self.assertEqual(hs,[fresh]);self.assertEqual(n,1)
+        self.assertTrue(pack["companies"]["unchanged"])
+        full,ds,hs,cur,n=h.incremental_packet(data,[d],[head,fresh],prior,{**cur,"id":"old"},True)
+        self.assertEqual(hs,[head,fresh]);self.assertEqual(n,0)
 if __name__=="__main__":unittest.main()

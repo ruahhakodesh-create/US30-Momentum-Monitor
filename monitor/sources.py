@@ -137,8 +137,8 @@ def event(name,title,url,pub,at,snippet="",official=False,theme=None,publisher=N
     value,precision,index=pub
     if index<at-timedelta(days=3) or index>at+timedelta(minutes=2):return None
     return {"id":hashlib.sha256(url.encode()).hexdigest(),"first_seen":at.isoformat(),"published_at":index.isoformat(),
-       "payload":{"title":str(title)[:300],"url":url,"publisher":publisher or name,"theme":theme or name,
-       "snippet":str(snippet or "")[:350],"source_type":"OFFICIAL" if official else "DISCOVERY_VERIFY_ORIGINAL",
+       "payload":{"title":str(title),"url":url,"publisher":publisher or name,"theme":theme or name,
+       "snippet":str(snippet or ""),"source_type":"OFFICIAL" if official else "DISCOVERY_VERIFY_ORIGINAL",
        "feed":name,"publication_time":value,"publication_precision":precision}}
 
 def metrics(rows,meta,at):

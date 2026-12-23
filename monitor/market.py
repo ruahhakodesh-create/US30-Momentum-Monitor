@@ -39,7 +39,7 @@ def read_feed(name,url,at,wide=False,official=False):
         if not f.version or f.bozo:
             return [],{**meta,"status":"INVALID_FEED","count":0}
         rows=[]; dated=0; old=0; latest=None; invalid=0
-        for entry in f.entries[:35]:
+        for entry in f.entries:
             title=str(entry.get("title","")).strip();link=str(entry.get("link",""))
             dt=event_time(entry)
             if not title or urlsplit(link).scheme not in ("http","https") or not dt or dt>at+timedelta(minutes=2):
@@ -49,10 +49,10 @@ def read_feed(name,url,at,wide=False,official=False):
             if dt<at-timedelta(days=14 if wide else 2):
                 old+=1;continue
             key=hashlib.sha256(link.encode()).hexdigest()
-            snippet=BeautifulSoup(str(entry.get("summary","")),"html.parser").get_text(" ",strip=True)[:350]
+            snippet=BeautifulSoup(str(entry.get("summary","")),"html.parser").get_text(" ",strip=True)
             source=entry.get("source") or {}
             theme="systemic" if name.startswith("systemic") else ("bls" if name.startswith("bls") else name)
-            rows.append({"id":key,"first_seen":at.isoformat(),"published_at":dt.isoformat(),"payload":{"title":title[:300],"url":link,"publisher":source.get("title") or name,"theme":theme,"snippet":snippet,"source_type":"OFFICIAL" if official else "DISCOVERY_VERIFY_ORIGINAL","feed":name}})
+            rows.append({"id":key,"first_seen":at.isoformat(),"published_at":dt.isoformat(),"payload":{"title":title,"url":link,"publisher":source.get("title") or name,"theme":theme,"snippet":snippet,"source_type":"OFFICIAL" if official else "DISCOVERY_VERIFY_ORIGINAL","feed":name}})
         if rows:state="OK"
         elif dated and old==dated and not invalid:state="NO_RECENT_ITEMS"
         elif not f.entries:state="EMPTY_FEED" if official else "NO_RESULTS"
