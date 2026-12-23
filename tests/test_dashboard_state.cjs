@@ -10,7 +10,7 @@ const t1=new Date(Date.now()-1800000).toISOString();
 const t2=new Date(Date.now()-900000).toISOString();
 const base={id:'a',asof:t0,direction:'UP',risk:'LOW',strength:'STRONG',headline:'Fakt',reason:'Potwierdzona informacja',sources:['https://example.com']};
 let context={analysis_id:'a',bias:'UP',state:'BACKGROUND_INTACT',analysis_at:t0};
-let rows=[base],ctl={current:{analysis_id:'a',at:t1,transition_at:t1,effective_direction:'NO_DATA',risk:'HIGH',strength:'UNKNOWN',status:'OPPOSITE_REACTION',suspended_until_new_analysis:true,raw_scores:{combined:{net:.3}},adjusted_scores:{combined:{net:.3}}},history:[{analysis_id:'a',asof:t1,direction:'NO_DATA',risk:'HIGH',strength:'UNKNOWN',status:'OPPOSITE_REACTION'}]};
+let rows=[base],ctl={current:{analysis_id:'a',at:t1,transition_at:t1,effective_direction:'NO_DATA',risk:'HIGH',strength:'UNKNOWN',status:'OPPOSITE_REACTION',market_comparison:{status:'OPPOSITE',direction:'UP',observation:{status:'OK',pct:-.4}},market_observations:{last_hour:{status:'OK',pct:-.4}},suspended_until_new_analysis:true,raw_scores:{combined:{net:.3}},adjusted_scores:{combined:{net:.3}}},history:[{analysis_id:'a',asof:t1,direction:'NO_DATA',risk:'HIGH',strength:'UNKNOWN',status:'OPPOSITE_REACTION'}]};
 global.fetch=async input=>{
  const u=new URL(input),table=u.pathname.split('/').at(-1);
  let value=[];
@@ -35,6 +35,8 @@ async function get(){
  assert.equal(data.signals.at(-1).isReaction,true);
  assert.equal(data.signals.at(-1).analysisAsOf,t0);
  assert.equal(data.impulse.suspended,true);
+ assert.equal(data.impulse.marketComparison.status,'OPPOSITE');
+ assert.equal(data.impulse.marketObservations.last_hour.pct,-.4);
  assert.equal(data.signals[0].direction,'UP');
  assert.equal(data.directionalContext.bias,'UP');
  assert.equal(data.directionalContext.analysis_at,t0);

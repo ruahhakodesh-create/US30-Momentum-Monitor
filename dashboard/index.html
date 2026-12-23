@@ -102,13 +102,13 @@ a:focus-visible,summary:focus-visible{outline:2px solid var(--green);outline-off
 <div id="notice" class="notice" data-tone="gray" role="status" hidden></div>
 <section id="hero" class="card hero" data-tone="gray" aria-live="polite">
   <div class="hero-main">
-    <span class="overline">Kierunek informacyjny</span>
+    <span class="overline">Aktualny sygnał informacyjny</span>
     <div id="direction" class="hero-direction"><span id="directionArrow" class="arrow" aria-hidden="true"></span><span id="directionText">OCZEKIWANIE</span></div>
     <p id="directionHint" class="hero-hint">Oczekiwanie na zweryfikowaną ocenę.</p>
     <div id="confirmation" class="confirmation" data-tone="gray"><span class="overline">Potwierdzenie:</span><span id="confirmationValue" class="confirmation-value">NIEUSTALONE</span></div>
   </div>
   <div id="verdict" class="hero-verdict" data-tone="gray">
-    <span class="overline">Przesłanki odwrócenia</span>
+    <span class="overline">Ocena przesłanek i reakcji</span>
     <p id="verdictValue" class="verdict-value">Nieustalone</p>
     <p id="verdictNote" class="verdict-note">—</p>
   </div>
@@ -116,7 +116,7 @@ a:focus-visible,summary:focus-visible{outline:2px solid var(--green);outline-off
 <section class="grid metrics" aria-label="Ocena obu horyzontów i ryzyko">
   <article class="card metric" id="fundCard" data-tone="gray"><span class="overline">Tło fundamentalne</span><p class="metric-value" id="fundValue">—</p><p class="metric-note">Ważona ocena 30 spółek</p></article>
   <article class="card metric" id="dailyCard" data-tone="gray"><span class="overline">Bieżące impulsy</span><p class="metric-value" id="dailyValue">—</p><p class="metric-note" id="dailyNote">Zweryfikowane wiadomości</p></article>
-  <article class="card metric" id="riskCard" data-tone="gray"><span class="overline">Ryzyko oceny</span><p class="metric-value" id="riskValue">—</p><p class="metric-note">Analiza AI i kontrola danych</p></article>
+  <article class="card metric" id="riskCard" data-tone="gray"><span class="overline">Niepewność oceny AI</span><p class="metric-value" id="riskValue">—</p><p class="metric-note">Nie oznacza prawdopodobieństwa odwrócenia ceny</p></article>
   <article class="card metric" id="unknownCard" data-tone="gray"><span class="overline">Niepewność informacyjna</span><p class="metric-value number" id="unknownValue">—</p><p class="metric-note">Waga spółek z nierozstrzygniętym wpływem</p></article>
 </section>
 <section class="grid second-row" aria-label="Potwierdzenie impulsu i monitoring">
@@ -155,6 +155,7 @@ a:focus-visible,summary:focus-visible{outline:2px solid var(--green);outline-off
 const $=id=>document.getElementById(id);
 const fmtDate=new Intl.DateTimeFormat('pl-PL',{timeZone:'Europe/Warsaw',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
 const number=new Intl.NumberFormat('pl-PL',{maximumFractionDigits:0});
+const signedPercent=new Intl.NumberFormat('pl-PL',{minimumFractionDigits:2,maximumFractionDigits:2,signDisplay:'always'});
 const percent=new Intl.NumberFormat('pl-PL',{minimumFractionDigits:2,maximumFractionDigits:2,style:'percent'});
 const directionLabel={UP:'WZROSTOWY',DOWN:'SPADKOWY',NEUTRAL:'NIEJEDNOZNACZNY',NO_DATA:'NIEUSTALONY'};
 const backgroundLabel={UP:'WZROSTOWE',DOWN:'SPADKOWE',NEUTRAL:'NEUTRALNE',NO_DATA:'NIEUSTALONE'};
@@ -164,7 +165,7 @@ const verdicts={
   SUPPORTED:['Tło wspierane','Bieżące zweryfikowane informacje są zgodne z oceną kierunkową.','green'],
   BACKGROUND_INTACT:['Brak potwierdzonego odwrócenia','Brak dowodu odwrócenia nie oznacza braku ryzyka.','gray'],
   BACKGROUND_UNCERTAIN:['Brak potwierdzonego odwrócenia','Wynik łączny pozostaje niepewny.','gray'],
-  REVERSAL_RISK:['Możliwe odwrócenie','Zweryfikowane przeciwne informacje podważają tło.','red'],
+  REVERSAL_RISK:['Bieżące informacje podważają tło','To zmiana relacji między informacjami, nie prognoza odwrócenia ceny.','gray'],
   OPPOSITE_EVIDENCE:['Przeciwne przesłanki potwierdzone','Informacyjny kierunek zmienił się względem tła.','red'],
   ACTIVE_IMPULSE:['Potwierdzony aktywny impuls','Nowa zweryfikowana informacja ma przewagę.','gray'],
   NO_RELIABLE_BACKGROUND:['Brak wiarygodnej przewagi','Dostępne informacje nie uzasadniają jednoznacznego kierunku.','gray']
@@ -222,35 +223,35 @@ function makeView(data){
   else if(run){status='Sprawdzanie danych'}
   const invalid=!run||paused||stale||run.status==='PAUSED'||run.analysis==='WAITING_HOURLY_DECISION'||statusTone==='red'||suspended;
   const researchCritical=run?.analysis==='NO_SOURCE_DATA'||run?.analysis==='MATERIALITY_RETRY_REQUIRED'||!!run?.researchDeferred&&(Number(run?.highPriority)>0||Number(run?.unreviewed)>0||Number(run?.selectionPending)>0);
-  const confirmed=hasContext&&!invalid&&!researchCritical&&['UP','DOWN'].includes(effective)&&c.confirmed_direction===effective;
+  const comparison=imp?.marketComparison;
+  const observed=comparison?.observation;
+  const observedValid=observed?.status==='OK'&&typeof observed.pct==='number'&&Number.isFinite(observed.pct);
+  const since=imp?.marketObservations?.since_previous_analysis;
+  const sinceValid=since?.status==='OK'&&typeof since.pct==='number'&&Number.isFinite(since.pct)&&since.from!==observed?.from;
+  const reactionNote=(observedValid?'YM '+signedPercent.format(observed.pct)+'% ('+formatDate(observed.from)+' – '+formatDate(observed.to)+').':'Brak aktualnej obserwacji reakcji.')+(sinceValid?' Od poprzedniej analizy: '+signedPercent.format(since.pct)+'%.':'');
+  const contrary=comparison?.status==='OPPOSITE'||['OPPOSITE_REACTION','RETRACED_REACTION'].includes(imp?.status);
+  const eligible=hasContext&&!invalid&&!researchCritical;
+  const fresh=!paused&&!stale&&run?.status==='OK'&&statusTone!=='red'&&!researchCritical;
+  const marketOpposite=hasContext&&fresh&&contrary;
+  const confirmed=eligible&&!marketOpposite&&['UP','DOWN'].includes(effective)&&c.confirmed_direction===effective;
   const active=confirmed?effective:null;
   const verdict=hasContext?verdicts[c.state]:['Nieustalone','Brak aktualnego kontekstu kierunkowego.','gray'];
   const verdictNote=[verdict[1]];
   if(hasContext&&c.counterevidence&&['BACKGROUND_INTACT','BACKGROUND_UNCERTAIN','SUPPORTED'].includes(c.state))verdictNote.push('Istnieją przeciwne informacje, lecz nie rozstrzygają odwrócenia.');
   const q=quote&&Number(quote.price)>0&&Number.isFinite(Number(quote.price))?number.format(Number(quote.price)):'—';
-  // An unconfirmed directional warning is allowed only if both actual
-  // weighted known balances agree. The existing confirmation/price checks
-  // are not relaxed, and conflicts are not promoted to a new signal.
   const dailyKnown=hasContext?netDirection(c.scores?.daily):null;
   const combinedKnown=hasContext?netDirection(c.scores?.combined):null;
   const conflict=!!(dailyKnown&&combinedKnown&&dailyKnown!==combinedKnown);
-  const knownAgreement=dailyKnown&&dailyKnown===combinedKnown?dailyKnown:null;
-  const eligible=hasContext&&!invalid&&!researchCritical;
-  const combined=eligible&&!conflict&&['UP','DOWN'].includes(c.combined_direction)?c.combined_direction:null;
-  const provisional=eligible&&!combined?knownAgreement:null;
-  const direction=active||combined||provisional;
-  const informConfirmed=!!(direction&&eligible&&(active||c.confirmed_direction===direction&&c.combined_direction===direction&&c.daily_direction===direction));
-  const tentative=!!(direction&&!informConfirmed&&provisional);
-  const confirmationValue=invalid&&run?'NIEAKTUALNE':informConfirmed?'POTWIERDZONE':direction?'NIEWYSTARCZAJĄCE':hasContext?'NIEUSTALONE':'—';
-  const lastDirection=knownAgreement||(!conflict&&hasContext&&['UP','DOWN'].includes(c.combined_direction)?c.combined_direction:null);
-  const lastHint=lastDirection?' Ostatnia ocena: '+directionLabel[lastDirection].toLowerCase()+' ('+formatDate(c.analysis_at)+').':'';
-  const directionHint=active?'Potwierdzony bieżący impuls informacyjny. Nie jest gwarancją kierunku ceny.':invalid&&run?'Brak aktualnego potwierdzenia.'+lastHint+' Nie używaj zapisanej oceny jako bieżącego sygnału.':researchCritical?'Istotne informacje nie zostały jeszcze potwierdzone.':tentative?'Bilans bieżących informacji i ocena łączna wskazują tę samą stronę, ale przewaga nie wystarcza do potwierdzenia.':conflict?'Bieżąca ocena i wynik łączny wskazują przeciwne strony.':combined?'Łączna ocena fundamentalna i bieżąca; nie oznacza aktywnego impulsu.':'Brak rozstrzygającej przewagi informacji.';
-
-  let impulseValue=invalid?'WSTRZYMANY':active==='UP'?'WZROSTOWY':active==='DOWN'?'SPADKOWY':latest?'NIEUSTALONY':'—';
-  let impulseNote=suspended?'Kontrola reakcji wstrzymała sygnał do nowej analizy.':reactionLabels[imp?.status]||(latest?'Ocena potwierdzonego impulsu jest odrębna od tła.':'Oczekiwanie na analizę.');
+  const comparisonDirection=comparison?.direction||dailyKnown;
+  const pressure=comparisonDirection?'Presja informacyjna: '+directionLabel[comparisonDirection].toLowerCase()+'. ':'';
+  const direction=active;
+  const confirmationValue=marketOpposite?'RYNEK NIE POTWIERDZA':invalid&&run?'NIEAKTUALNE':active?'POTWIERDZONE INFORMACYJNIE':hasContext?'NIEUSTALONE':'—';
+  const directionHint=marketOpposite?pressure+reactionNote+' Nie ma podstaw do traktowania tej presji jako aktywnego sygnału.':active?'Potwierdzony kierunek informacyjny. '+reactionNote:invalid&&run?'Brak aktualnego potwierdzenia.':researchCritical?'Istotne informacje nie zostały jeszcze potwierdzone.':conflict?'Oceny bieżąca i łączna są sprzeczne. '+reactionNote:hasContext?pressure+'Brak potwierdzonego sygnału. '+reactionNote:'Oczekiwanie na ocenę.';
+  let impulseValue=marketOpposite?'NIEPOTWIERDZONY':invalid?'WSTRZYMANY':active==='UP'?'WZROSTOWY':active==='DOWN'?'SPADKOWY':latest?'NIEUSTALONY':'—';
+  let impulseNote=marketOpposite?reactionNote:suspended?'Kontrola reakcji wstrzymała sygnał do nowej analizy.':reactionLabels[imp?.status]||(latest?'Ocena potwierdzonego impulsu jest odrębna od tła.':'Oczekiwanie na analizę.');
   if(researchCritical&&!invalid)impulseNote='Istotne nowe wiadomości nadal wymagają weryfikacji.';
-  if(invalid)impulseNote='Brak aktualnego potwierdzenia — poprzednia ocena nie jest sygnałem.';
-  if(suspended&&!notice){notice='Potwierdzony impuls jest wstrzymany przez kontrolę reakcji.';noticeTone='red'}
+  if(invalid&&!marketOpposite)impulseNote='Brak aktualnego potwierdzenia — poprzednia ocena nie jest sygnałem.';
+  if(suspended&&!notice&&!marketOpposite){notice='Potwierdzony impuls jest wstrzymany przez kontrolę reakcji.';noticeTone='red'}
   const queueN=!paused&&coverage?nonnegative(run?.unreviewed):null,queueP=!paused&&coverage?nonnegative(run?.pending):null;
   const selection=nonnegative(run?.selectionPending),watchCount=nonnegative(run?.watchCount);
   const awaitingScreen=queueN===null?null:queueN+(selection??0);
@@ -265,16 +266,16 @@ function makeView(data){
     run?.analysis==='NO_NEW_MATERIAL_INFORMATION'?'W ostatnim sprawdzeniu nie wykryto nowej materialnej, zweryfikowanej informacji.':
     run?.analysis==='MATERIALITY_SOL_RETRY_LIMIT'?'Wstrzymano ponowienia tej samej analizy po dwóch błędach.':'';
   return{
-    hasContext,direction:direction?(tentative?'WSTĘPNIE ':'')+directionLabel[direction]:invalid&&run?'WSTRZYMANY':eligible&&(conflict||c.combined_direction==='NEUTRAL')?'NIEJEDNOZNACZNY':hasContext?'BRAK SYGNAŁU':'OCZEKIWANIE',directionTone:tone(direction),confirmationValue,confirmationTone:informConfirmed?'green':'gray',
+    hasContext,direction:marketOpposite?'RYNEK PRZECIWNY':direction?directionLabel[direction]:invalid&&run?'WSTRZYMANY':eligible&&(conflict||c.combined_direction==='NEUTRAL')?'NIEJEDNOZNACZNY':hasContext?'BRAK SYGNAŁU':'OCZEKIWANIE',directionTone:tone(direction),confirmationValue,confirmationTone:active?'green':'gray',
     arrow:direction==='UP'?'↑':direction==='DOWN'?'↓':'',
     hint:directionHint,
-    verdict:invalid?'Ocena nieaktualna':researchCritical?'Ryzyko nierozstrzygnięte':verdict[0],
-    verdictNote:(invalid?'Monitoring nie potwierdził aktualności oceny. ':'' )+(!invalid?(researchCritical?'Istotne informacje nadal wymagają potwierdzenia.':verdictNote.join(' ')):''),
-    verdictTone:invalid?'red':verdict[2],
+    verdict:marketOpposite?'Impuls niepotwierdzony przez rynek':invalid?'Ocena nieaktualna':researchCritical?'Ryzyko nierozstrzygnięte':verdict[0],
+    verdictNote:marketOpposite?pressure+reactionNote:(invalid?'Monitoring nie potwierdził aktualności oceny. ':'' )+(!invalid?(researchCritical?'Istotne informacje nadal wymagają potwierdzenia.':verdictNote.join(' ')):''),
+    verdictTone:marketOpposite?'gray':invalid?'red':verdict[2],
     fundamental:hasContext?(backgroundLabel[c.fundamental_direction]||'—'):'—',fundTone:hasContext?tone(c.fundamental_direction):'gray',
-    daily:hasContext?(dayLabel[c.daily_mix]||'—'):'—',dailyTone:hasContext&&c.daily_mix==='UP_ONLY'?'green':hasContext&&c.daily_mix==='DOWN_ONLY'?'red':'gray',
+    daily:hasContext&&['UP','DOWN'].includes(c.daily_direction)?c.daily_direction==='UP'?'PRZEWAGA WZROSTOWA':'PRZEWAGA SPADKOWA':hasContext?(dayLabel[c.daily_mix]||'—'):'—',dailyTone:hasContext?tone(c.daily_direction):'gray',
     dailyNote:hasContext&&['UP_ONLY','DOWN_ONLY'].includes(c.daily_mix)&&c.daily_direction==='NO_DATA'?'Kierunkowe fakty bez rozstrzygającej przewagi':'Zweryfikowane wiadomości',
-    risk:hasContext?(riskLabel[c.risk]||'—'):'—',riskTone:hasContext?riskTone(c.risk):'gray',
+    risk:hasContext?(riskLabel[imp?.risk||c.risk]||'—'):'—',riskTone:hasContext?riskTone(imp?.risk||c.risk):'gray',
     unknown:hasContext&&validFraction(c.unknown_weight)?percent.format(c.unknown_weight):'—',
     impulseValue,impulseTone:invalid?'gray':tone(active),impulseNote,
     quote:q,quoteTime:q==='—'?'Brak notowania':formatDate(quote.bar_end)+(quote.status==='OK'?' · '+quote.symbol+' · możliwe opóźnienie':' · status: '+(quote.status||'nieustalony')),
@@ -304,7 +305,7 @@ function render(data){
   setText('notice',v.notice);setTone('notice',v.noticeTone);$('notice').hidden=!v.notice;
   $('analysisSection').hidden=!v.latest;
   setText('headline',v.latest?.headline||'');setText('reason',v.latest?.reason||'');
-  setText('analysisMeta',v.latest?'Ocena z '+v.analysisAt:'');
+  setText('analysisMeta',v.latest?'Ocena z '+v.analysisAt+(v.latest.direction==='NO_DATA'?' · Brak potwierdzonego sygnału':''):'');
   const links=$('sources');links.replaceChildren();
   for(const u of (v.latest?.sources||[]).slice(0,5)){const url=safeUrl(u);if(!url)continue;const a=document.createElement('a');a.href=url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=new URL(url).hostname;links.append(a)}
   $('macroSection').hidden=!v.macro;

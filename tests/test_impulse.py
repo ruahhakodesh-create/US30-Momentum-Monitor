@@ -107,6 +107,41 @@ class ImpulseTests(unittest.TestCase):
         self.assertEqual(state["effective_direction"],"NO_DATA")
         self.assertGreater(state["raw_scores"]["combined"]["net"],state["raw_scores"]["combined"]["unknown_bound"])
         self.assertLess(state["adjusted_scores"]["combined"]["net"],state["adjusted_scores"]["combined"]["unknown_bound"])
+    def test_market_observation_checks_unconfirmed_daily_pressure_without_promoting(self):
+        aa=[assessment("A","DOWN"),assessment("B","DOWN"),assessment("C","UNKNOWN",None)]
+        signal={**self.signal(),"direction":"NO_DATA","strength":"UNKNOWN","risk":"HIGH",
+                "evidence":{**self.signal()["evidence"],"assessments":aa}}
+        observed=p.observed_change(self.bars(later=100.4),self.t,self.at,self.sym)
+        self.assertEqual(observed["status"],"OK")
+        self.assertAlmostEqual(observed["pct"],.4)
+        with patch.object(p,"load_reaction",return_value={"status":"NO_CLEAR_REACTION"}) as check:
+            state=p.reaction_state(Mock(),signal,self.at,market={"last_hour":observed})
+        check.assert_called_once()
+        self.assertEqual(state["information_direction"],"DOWN")
+        self.assertEqual(state["market_comparison"]["status"],"OPPOSITE")
+        self.assertEqual(state["effective_direction"],"NO_DATA")
+        aligned={**observed,"pct":-.4}
+        with patch.object(p,"load_reaction",return_value={"status":"ALIGNED_REACTION"}):
+            state=p.reaction_state(Mock(),signal,self.at,market={"last_hour":aligned})
+        self.assertEqual(state["market_comparison"]["status"],"ALIGNED")
+        self.assertEqual(state["effective_direction"],"NO_DATA")
+
+    def test_aggregate_contradiction_even_without_unique_event(self):
+        observation={"status":"OK","pct":-.4}
+        with patch.object(p,"choose_event",return_value=(None,"OVERLAPPING_EVENTS")):
+            state=p.reaction_state(Mock(),self.signal(),self.at,market={"last_hour":observation})
+        self.assertEqual(state["status"],"OVERLAPPING_EVENTS")
+        self.assertEqual(state["market_comparison"]["status"],"OPPOSITE")
+        self.assertEqual(state["effective_direction"],"NO_DATA")
+        self.assertEqual(state["risk"],"HIGH")
+
+    def test_market_observation_only_uses_completed_fresh_same_contract_bars(self):
+        bars=self.bars(later=100.4)
+        self.assertEqual(p.observed_change(bars,self.t,self.at+timedelta(minutes=26),self.sym)["status"],"STALE_OR_MISSING_PRICE")
+        self.assertEqual(p.observed_change(bars,self.t-timedelta(minutes=6),self.at,self.sym)["status"],"MISSING_BASELINE")
+        self.assertEqual(p.observed_change(bars,self.t,self.at,"YM=F")["status"],"UNAVAILABLE_WINDOW")
+        self.assertEqual(p.compare_market({"last_hour":{"status":"STALE_OR_MISSING_PRICE"}},"DOWN")["status"],"UNAVAILABLE")
+
     def test_validation_all_30_and_weighted_output(self):
         tickers=[f"T{i:02}" for i in range(30)]
         fund={"roster":tickers,"rows":[{"ticker":x,"weight":1/30} for x in tickers]}

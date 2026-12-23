@@ -167,7 +167,66 @@ def load_reaction(db,chosen,at):
         if len(batch)<1000:break
     return observe_reaction(rows,t.isoformat(),at.isoformat(),symbol,chosen["direction"])
 
-def reaction_state(db,signal,at=None):
+def observed_change(rows, start, at, symbol):
+    """Endpoint comparison of completed same-contract observations, not a trend model."""
+    start,at=dt(start),dt(at)
+    if not start or not at or start>=at or not dated_symbol(symbol):
+        return {"status":"UNAVAILABLE_WINDOW"}
+    if lead_contracts(start)["YM=F"]!=symbol or lead_contracts(at)["YM=F"]!=symbol:
+        return {"status":"UNAVAILABLE_CONTRACT"}
+    data={}
+    for r in rows:
+        t=dt(r.get("bar_end"))
+        try:p=float(r.get("price"))
+        except (ValueError,TypeError):continue
+        if r.get("symbol")==symbol and t and t<=at and math.isfinite(p) and p>0:
+            data[t]=p
+    latest=max(data,default=None)
+    if not latest or at-latest>timedelta(minutes=MAX_AGE_MIN):
+        return {"status":"STALE_OR_MISSING_PRICE"}
+    baseline=max((t for t in data if t<=start),default=None)
+    if not baseline or start-baseline>timedelta(minutes=5) or latest<=baseline:
+        return {"status":"MISSING_BASELINE"}
+    points=data[latest]-data[baseline]
+    return {"status":"OK","symbol":symbol,"from":baseline.isoformat(),"to":latest.isoformat(),
+            "from_price":data[baseline],"to_price":data[latest],"points":round(points,4),
+            "pct":round(100*points/data[baseline],6)}
+
+
+def market_context(db,at,previous_at=None):
+    """Small price-only observation packet from the existing free quote store."""
+    at=dt(at);previous=dt(previous_at)
+    if not at:return {"last_hour":{"status":"UNAVAILABLE_WINDOW"}}
+    start=at-timedelta(hours=1)
+    # A previous assessment on the same Warsaw day is a comparison anchor,
+    # not a new forecast horizon. Do not compare yesterday as today's impulse.
+    from .analysis_window import WARSAW
+    previous=previous if previous and previous<at and previous.astimezone(WARSAW).date()==at.astimezone(WARSAW).date() else None
+    symbol=lead_contracts(at)["YM=F"]
+    try:
+        rows=db.get("api_price_bars",{"select":"symbol,bar_end,price","symbol":"eq."+symbol,
+             "bar_end":"gte."+(min(start,previous or start)-timedelta(minutes=5)).isoformat(),
+             "order":"bar_end.asc","limit":"1000"})
+        out={"last_hour":observed_change(rows,start,at,symbol)}
+        if previous:out["since_previous_analysis"]=observed_change(rows,previous,at,symbol)
+        return out
+    except Exception:
+        return {"last_hour":{"status":"PRICE_READ_ERROR"}}
+
+
+def compare_market(observations,direction):
+    """A descriptive comparison; price alone never creates/reverses a signal."""
+    change=next((v for k in ("last_hour","since_previous_analysis")
+                 if (v:=observations.get(k,{})).get("status")=="OK"),None)
+    if direction not in SIGNS:return {"status":"NO_INFORMATION_BIAS","observation":change}
+    if not change:return {"status":"UNAVAILABLE","direction":direction}
+    signed=SIGNS[direction]*change["pct"]
+    return {"status":"OPPOSITE" if signed<0 else "ALIGNED" if signed>0 else "FLAT",
+            "direction":direction,"observation":change,
+            "material_opposition":signed<=-MATERIAL_MOVE_PCT}
+
+
+def reaction_state(db,signal,at=None,market=None):
     at=at or now()
     e=(signal or {}).get("evidence") or {}
     base={"analysis_id":(signal or {}).get("id"),"at":at.isoformat(),"status":"AWAITING_WEIGHTED_ANALYSIS",
@@ -177,10 +236,22 @@ def reaction_state(db,signal,at=None):
     validate_scores(aa,events)
     raw=scores(aa,weights)
     base.update(raw_scores=raw,adjusted_scores=raw)
-    direction=signal["direction"]
+    confirmed=signal["direction"]
+    # Even an unresolved combined assessment can contain a directional daily
+    # pressure. Check it against the market; never promote it to a signal.
+    daily=raw["daily"]["net"]
+    direction=confirmed if confirmed in SIGNS else "UP" if daily>1e-9 else "DOWN" if daily<-1e-9 else None
+    observations=market if market is not None else market_context(db,at)
+    comparison=compare_market(observations,direction)
+    base.update(market_observations=observations,market_comparison=comparison,
+                information_direction=direction)
+    def finish(state):
+        if comparison.get("material_opposition"):
+            state.update(effective_direction="NO_DATA",strength="UNKNOWN",risk="HIGH")
+        return state
     if direction not in SIGNS:return {**base,"status":"NO_DIRECTION"}
     chosen,status=choose_event(aa,weights,events,direction)
-    if not chosen:return {**base,"status":status,"risk":"ELEVATED" if base["risk"]=="LOW" else base["risk"]}
+    if not chosen:return finish({**base,"status":status,"risk":"ELEVATED" if base["risk"]=="LOW" else base["risk"]})
     try:observed=load_reaction(db,chosen,at)
     except Exception:observed={"status":"PRICE_READ_ERROR"}
     base.update(observed,event_key=chosen["event_key"],event_share=round(chosen["share"],4),
@@ -198,11 +269,11 @@ def reaction_state(db,signal,at=None):
         base.update(effective_direction="NO_DATA",risk="HIGH",strength="UNKNOWN")
     elif observed["status"] not in ("ALIGNED_REACTION","CONTINUING_REACTION") and base["risk"]=="LOW":
         base["risk"]="ELEVATED"
-    return base
+    return finish(base)
 
-def refresh(db,signal,at=None):
+def refresh(db,signal,at=None,market=None):
     """Persist only bounded transition history; keep Sol evidence immutable."""
-    at=at or now();state=reaction_state(db,signal,at)
+    at=at or now();state=reaction_state(db,signal,at,market=market)
     previous=sources.state(db,CONTROL)
     history=[x for x in previous.get("history",[]) if dt(x.get("asof")) and dt(x["asof"])>=at-timedelta(days=3)]
     old=previous.get("current") or {}
