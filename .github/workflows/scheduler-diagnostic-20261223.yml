@@ -1,0 +1,14 @@
+name: US30 temporary scheduler diagnostic
+on:
+  schedule:
+    - cron: '14,19,24 18 23 12 *'
+permissions: {}
+jobs:
+  heartbeat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Record actual native schedule event
+        run: |
+          echo "NATIVE_SCHEDULE_EVENT"
+          date -u
