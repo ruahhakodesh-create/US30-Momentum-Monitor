@@ -45,10 +45,14 @@ def clean_text(s):
 def eligible_original(row):
     p=row["payload"];u=p.get("url") or ""
     host=(urlsplit(u).hostname or "").lower().removeprefix("www.")
-    return p.get("source_type")=="OFFICIAL" or host in sources.PUBLIC_PUBLISHERS
+    return p.get("source_type")=="OFFICIAL" or sources.allowed_article_url(u) or sources.google_wrapper(u)
 
 def collect_docs(row,fund,at):
     p=row["payload"]
+    if sources.google_wrapper(p.get("url")):
+        target=sources.resolve_google_article(p["url"])
+        if not target:return []
+        row={**row,"payload":{**p,"url":target}};p=row["payload"]
     # Timestamp from RSS is authoritative only for a configured original feed.
     if p.get("source_type")=="OFFICIAL" and not p.get("publication_time"):
         row={**row,"payload":{**p,"publication_time":row["published_at"],"publication_precision":"TIMESTAMP"}}
@@ -109,14 +113,38 @@ def original_packet(db,fund,at):
     previous=sources.state(db,CACHE)
     cache=previous.get("entries",{}) if previous.get("session")==start.isoformat() else {}
     selected=[r for r in ordered if eligible_original(r)]
-    todo=[r for r in selected if r["id"] not in cache]
-    def get(row):
-        try:return row["id"],collect_docs(row,fund,at)
-        except Exception:return row["id"],[]
+    # An original link from the independent RSS/Yahoo channels can resolve
+    # an opaque Google link without a search API. Require exact headline AND
+    # publisher; the original article still has to pass its own title/date check.
+    def match_key(r):
+        p=r["payload"];return (m.norm_title(p.get("title"),p.get("publisher")),clean_text(p.get("publisher")).casefold())
+    direct=defaultdict(set)
+    for r in ordered:
+        if sources.allowed_article_url(r["payload"].get("url")):direct[match_key(r)].add(r["payload"]["url"])
+    attempts=previous.get("attempts",{}) if previous.get("session")==start.isoformat() else {}
+    todo=[]
+    for r in selected:
+        k=r["id"]
+        if k in cache:continue
+        p=r["payload"];links=direct.get(match_key(r),set());target=next(iter(links)) if len(links)==1 and sources.google_wrapper(p.get("url")) else None
+        # A newly found direct link bypasses the cooldown. Failed public
+        # links are retried after three hours, not hundreds of times per day.
+        retry=attempts.get(k,{})
+        try:recent=at-datetime.fromisoformat(retry["at"])<timedelta(hours=3)
+        except (KeyError,ValueError,TypeError):recent=False
+        if recent and retry.get("target")==target:continue
+        todo.append((r,target))
+    def get(item):
+        row,target=item
+        if target:row={**row,"payload":{**row["payload"],"url":target}}
+        try:return row["id"],target,collect_docs(row,fund,at)
+        except Exception:return row["id"],target,[]
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-        for key,documents in pool.map(get,todo):
-            if documents:cache[key]=documents
-    sources.put(db,CACHE,{"session":start.isoformat(),"entries":{r["id"]:cache[r["id"]] for r in selected if r["id"] in cache}})
+        for key,target,documents in pool.map(get,todo):
+            if documents:cache[key]=documents;attempts.pop(key,None)
+            else:attempts[key]={"at":at.isoformat(),"target":target}
+    sources.put(db,CACHE,{"session":start.isoformat(),"entries":{r["id"]:cache[r["id"]] for r in selected if r["id"] in cache},
+                          "attempts":{r["id"]:attempts[r["id"]] for r in selected if r["id"] in attempts}})
     docs=[];headlines=[];seen_docs={}
     for r in ordered:
         p=r["payload"];found=cache.get(r["id"],[])
@@ -338,7 +366,7 @@ def run(db,runid,mode):
         policy=information_coverage.assess(fund["roster"],health,metrics,[],[],at=now())
         weights={r["ticker"]:r["weight"] for r in fund["rows"]}
         coverage=information_coverage.summarize(policy,weights)
-        report.update(feed_health=health,source_metrics=metrics,information_coverage=coverage,
+        report.update(quote_status=market["quote_status"],quote_provider=market.get("quote_provider"),quote_fallback=market.get("quote_fallback"),feed_health=health,source_metrics=metrics,information_coverage=coverage,
                       packet_documents=sum(d.get("source_kind") in ("ORIGINAL_TEXT","SOURCE_EXTRACT") for d in docs),packet_reports=sum(d.get("source_kind")=="PUBLISHER_HEADLINE" for d in docs),packet_headlines=len(headlines),packet_omitted=omitted,packet_total=total,
                       unreviewed=0,selection_pending=0,verification_pending=0,pending_groups=0,unverified=len(headlines)+omitted,
                       budget_deferred=False,high_priority_groups=0)
