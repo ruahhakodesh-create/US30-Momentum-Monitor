@@ -212,22 +212,27 @@ def market_context(db,at,previous_at=None):
         out={k:observed_change(rows,t,at,symbol) for k,t in windows.items()}
         if any(v["status"]!="OK" for v in out.values()):
             # A fallback quote is an observation, not a five-minute bar.
-            # Compare two FMP points only; never splice them with Yahoo bars,
-            # and never use them for the event-time/absorption bar sequence.
+            # Compare two points from the same provider only; never splice
+            # them with bars or use them for event-time/absorption sequences.
             try:
                 snapshots=db.get("market_snapshots",{"select":"captured_at,payload",
                      "captured_at":"gte."+(min(windows.values())-timedelta(minutes=30)).isoformat(),
                      "order":"captured_at.desc","limit":"20"})
             except Exception:snapshots=[]
-            points=[]
+            points={"FMP":[],"Yahoo Finance":[]}
+            expected={"FMP":"FMP_QUOTE","Yahoo Finance":"YAHOO_QUOTE"}
             for snap in snapshots:
                 q=(snap.get("payload") or {}).get("quotes",{}).get(symbol,{})
-                if q.get("provider")=="FMP" and q.get("status")=="FMP_QUOTE" and q.get("quote_kind")=="POINT":
-                    points.append({"symbol":symbol,"bar_end":q.get("bar_end"),"price":q.get("close")})
+                provider=q.get("provider")
+                if provider in points and q.get("status")==expected[provider] and q.get("quote_kind")=="POINT":
+                    points[provider].append({"symbol":symbol,"bar_end":q.get("bar_end"),"price":q.get("close")})
             for k,t in windows.items():
                 if out[k]["status"]!="OK":
-                    obs=observed_change(points,t,at,symbol)
-                    if obs["status"]=="OK":out[k]={**obs,"source":"FMP","observation_kind":"POINT_QUOTES"}
+                    usable=[]
+                    for provider,series in points.items():
+                        obs=observed_change(series,t,at,symbol)
+                        if obs["status"]=="OK":usable.append({**obs,"source":provider,"observation_kind":"POINT_QUOTES"})
+                    if usable:out[k]=max(usable,key=lambda x:dt(x["to"]))
         return out
     except Exception:
         return {"last_hour":{"status":"PRICE_READ_ERROR"}}
