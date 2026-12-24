@@ -91,6 +91,9 @@ class FreeSourceRecovery(unittest.TestCase):
         self.assertEqual(point["status"],"YAHOO_QUOTE")
         self.assertEqual(point["close"],50628)
         self.assertEqual(point["quote_kind"],"POINT")
+        # yfinance 1.8 exposes a HistoryMetadata object, not a plain dict.
+        from types import SimpleNamespace
+        self.assertEqual(m.yahoo_point_quote(SimpleNamespace(get=meta.get),self.symbol,self.at),point)
         for alteration in ({"symbol":"YM=F"},{"regularMarketTime":(self.at-timedelta(minutes=26)).isoformat()},
                            {"regularMarketTime":(self.at+timedelta(seconds=1)).isoformat()},
                            {"regularMarketPrice":None},{"instrumentType":"INDEX"}):
