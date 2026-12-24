@@ -264,6 +264,14 @@ jobs:
           at=now();db=Mock();sym=lead_contracts(at)["YM=F"]
           q=collect_price_bars(db,sym,at)
           print("LIVE_YAHOO_RECOVERY",sym,json.dumps(q,default=str),flush=True)
+          if q.get('status')!='YAHOO_QUOTE':
+              import yfinance as yf
+              from monitor.api_monitor import yahoo_point_quote
+              t=yf.Ticker(sym);t.history(period='5d',interval='5m',prepost=True,auto_adjust=False,raise_errors=True)
+              meta=t.history_metadata
+              keys=('symbol','instrumentType','exchangeName','regularMarketTime','regularMarketPrice')
+              print('LIVE_YAHOO_POINT_FIELDS',json.dumps({k:meta.get(k) for k in keys},default=str),flush=True)
+              print('LIVE_YAHOO_VALIDATION',json.dumps(yahoo_point_quote(meta,sym,now()),default=str),flush=True)
           if q.get("status")=="YAHOO_QUOTE":
               assert q["quote_kind"]=="POINT" and q["age_min"]<=25
               assert all(x.args[0]=="api_price_bars" for x in db.upsert.call_args_list)
