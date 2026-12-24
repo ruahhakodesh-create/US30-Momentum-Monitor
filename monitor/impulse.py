@@ -207,8 +207,27 @@ def market_context(db,at,previous_at=None):
         rows=db.get("api_price_bars",{"select":"symbol,bar_end,price","symbol":"eq."+symbol,
              "bar_end":"gte."+(min(start,previous or start)-timedelta(minutes=5)).isoformat(),
              "order":"bar_end.asc","limit":"1000"})
-        out={"last_hour":observed_change(rows,start,at,symbol)}
-        if previous:out["since_previous_analysis"]=observed_change(rows,previous,at,symbol)
+        windows={"last_hour":start}
+        if previous:windows["since_previous_analysis"]=previous
+        out={k:observed_change(rows,t,at,symbol) for k,t in windows.items()}
+        if any(v["status"]!="OK" for v in out.values()):
+            # A fallback quote is an observation, not a five-minute bar.
+            # Compare two FMP points only; never splice them with Yahoo bars,
+            # and never use them for the event-time/absorption bar sequence.
+            try:
+                snapshots=db.get("market_snapshots",{"select":"captured_at,payload",
+                     "captured_at":"gte."+(min(windows.values())-timedelta(minutes=30)).isoformat(),
+                     "order":"captured_at.desc","limit":"20"})
+            except Exception:snapshots=[]
+            points=[]
+            for snap in snapshots:
+                q=(snap.get("payload") or {}).get("quotes",{}).get(symbol,{})
+                if q.get("provider")=="FMP" and q.get("status")=="FMP_QUOTE" and q.get("quote_kind")=="POINT":
+                    points.append({"symbol":symbol,"bar_end":q.get("bar_end"),"price":q.get("close")})
+            for k,t in windows.items():
+                if out[k]["status"]!="OK":
+                    obs=observed_change(points,t,at,symbol)
+                    if obs["status"]=="OK":out[k]={**obs,"source":"FMP","observation_kind":"POINT_QUOTES"}
         return out
     except Exception:
         return {"last_hour":{"status":"PRICE_READ_ERROR"}}
