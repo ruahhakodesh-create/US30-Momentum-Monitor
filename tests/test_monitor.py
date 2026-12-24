@@ -70,6 +70,7 @@ class MonitorTests(unittest.TestCase):
         _,status=read_feed("bls","https://www.bls.gov/feed/bls_latest.rss",datetime(2026,12,14,12,tzinfo=timezone.utc),official=True)
         self.assertEqual(status["http_status"],403)
         self.assertEqual(status["status"],"HTTP_ERROR")
+    @patch("monitor.market.DIRECT_FEEDS",{})
     @patch("monitor.market.QUERIES",{})
     @patch("monitor.market.FEEDS",{"bls":"https://www.bls.gov/feed/bls_latest.rss"})
     @patch("monitor.market.read_feed")
@@ -81,6 +82,7 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(status["bls"]["primary"]["http_status"],403)
 
 
+    @patch("monitor.market.DIRECT_FEEDS",{})
     @patch("monitor.market.QUERIES",{})
     @patch("monitor.market.FEEDS",{"bls":"https://www.bls.gov/feed/bls_latest.rss"})
     @patch("monitor.market.read_feed")

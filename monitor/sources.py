@@ -328,6 +328,47 @@ class FMP:
             return data,"OK" if data else "EMPTY"
         except Exception as e:return None,type(e).__name__
 
+def fmp_ym_quote(db,symbol,at):
+    """Optional independent point quote from the existing FMP credential.
+    The active trade month must match the dated Yahoo reference; a point quote
+    is never inserted into the completed 5-minute bar table."""
+    match=re.fullmatch(r"YM([HMUZ])(\d{2})\.CBT",symbol or "")
+    if not match:return None,"UNSUPPORTED_CONTRACT"
+    month={"H":"mar","M":"jun","U":"sep","Z":"dec"}[match.group(1)]
+    client=FMP(db)
+    if not client.key:return None,"MISSING_KEY"
+    state_key="fmp_ym_quote_entitlement"
+    saved=state(db,state_key)
+    try:blocked=at<datetime.fromisoformat(saved["retry_at"])
+    except (KeyError,ValueError,TypeError):blocked=False
+    if blocked:return None,saved.get("status","UNAVAILABLE")
+    def unavailable(status):
+        if status.startswith("ENTITLEMENT_OR_KEY_") or status in ("RATE_LIMIT","LOCAL_QUOTA_GUARD"):
+            put(db,state_key,{"status":status,"retry_at":(at+timedelta(hours=24)).isoformat()})
+        return None,status
+    # FMP documents YMUSD as the front-month CBOT mini Dow. It is not safe
+    # to use that continuous identifier unless the current trade month is known.
+    listing,status=client.get("commodities-list",{})
+    if status!="OK":return unavailable(status)
+    contracts=[r for r in listing if isinstance(r,dict) and r.get("symbol")=="YMUSD" and str(r.get("exchange","")).upper()=="CBOT" and str(r.get("currency","")).upper()=="USD"]
+    if len(contracts)!=1:return None,"NO_CONTRACT_METADATA"
+    trade_month=str(contracts[0].get("tradeMonth","")).strip().lower()
+    month_names={"mar":"mar(?:ch)?","jun":"jun(?:e)?","sep":"sep(?:t(?:ember)?)?","dec":"dec(?:ember)?"}
+    if not re.fullmatch(month_names[month]+r"(?:[ /-]?(?:20)?"+match.group(2)+r")?",trade_month):
+        return None,"CONTRACT_MONTH_MISMATCH"
+    data,status=client.get("quote",{"symbol":"YMUSD"})
+    if status!="OK":return unavailable(status)
+    quotes=[r for r in data if isinstance(r,dict) and r.get("symbol")=="YMUSD"]
+    if len(quotes)!=1:return None,"NO_QUOTE"
+    q=quotes[0]
+    ts=publication(q.get("timestamp"));price=num(q.get("price"))
+    if not ts or ts[1]!="TIMESTAMP" or not price or price<=0:return None,"INVALID_QUOTE"
+    age=(at-ts[2]).total_seconds()/60
+    if age<0 or age>25:return None,"STALE_QUOTE"
+    return {"status":"FMP_QUOTE","quote_kind":"POINT","provider":"FMP","provider_symbol":"YMUSD",
+            "contract_month":trade_month,"bar_end":ts[2].isoformat(),"close":price,"age_min":round(age,1)},"OK"
+
+
 def fmp_daily(db,tickers):
     client=FMP(db);out={t:{"source":"Financial Modeling Prep","retrieved_at":stamp(),"status":{},"data":{}} for t in tickers}
     if not client.key:
@@ -518,8 +559,73 @@ def official_direct_evidence(row,full=False):
     except Exception:return []
 
 # Direct retrieval of known original, publicly accessible company articles.
-# No arbitrary URL fetching, no paywall bypass, no Google redirect traversal.
-PUBLIC_PUBLISHERS={"reuters.com","apnews.com","cnbc.com","investing.com","finance.yahoo.com","uk.finance.yahoo.com","ca.finance.yahoo.com","au.finance.yahoo.com","sg.finance.yahoo.com"}
+# No arbitrary URL fetching or paywall bypass. Google wrappers are resolved separately.
+PUBLIC_PUBLISHERS={"reuters.com","apnews.com","cnbc.com","investing.com","finance.yahoo.com","uk.finance.yahoo.com","ca.finance.yahoo.com","au.finance.yahoo.com","sg.finance.yahoo.com",
+                   "bbc.com","bbc.co.uk","ft.com","bloomberg.com","wsj.com","fool.com","marketwatch.com","marketbeat.com","fxstreet.com","benzinga.com","thestreet.com","gurufocus.com","stocktitan.net","cbsnews.com"}
+GOOGLE_NEWS_HOST="news.google.com"
+
+def allowed_article_url(url):
+    try:
+        p=urlsplit(url)
+        return bool(https_url(url) and p.port in (None,443) and not p.password
+                    and (p.hostname or "").lower().removeprefix("www.") in PUBLIC_PUBLISHERS
+                    and p.path not in ("","/"))
+    except (TypeError,ValueError):return False
+
+def google_wrapper(url):
+    try:
+        p=urlsplit(url)
+        return https_url(url) and p.hostname==GOOGLE_NEWS_HOST and p.port in (None,443) and not p.password and bool(re.fullmatch(r"/(?:rss/)?articles/[A-Za-z0-9_-]+",p.path))
+    except (ValueError,TypeError):return False
+
+def embedded_article_url(url):
+    """Older public Google RSS links embed a URL. New opaque IDs are not URLs."""
+    if not google_wrapper(url):return None
+    import base64
+    try:
+        token=urlsplit(url).path.rsplit("/",1)[1]
+        data=base64.urlsafe_b64decode(token+"="*((-len(token))%4))
+        if not data.startswith(b"\x08\x13\x22"):return None
+        pos=3;size=0;shift=0
+        while pos<len(data) and shift<28:
+            n=data[pos];pos+=1;size|=(n&127)<<shift
+            if n<128:break
+            shift+=7
+        else:return None
+        if not size or pos+size>len(data):return None
+        target=data[pos:pos+size].decode("utf-8")
+        return target if allowed_article_url(target) else None
+    except (ValueError,UnicodeError,IndexError):return None
+
+def resolve_google_article(url):
+    """Use only the public link and explicit public redirects; no private RPC,
+    anti-bot circumvention, arbitrary hosts or speculative URL construction."""
+    if not google_wrapper(url):return None
+    target=embedded_article_url(url)
+    if target:return target
+    try:
+        with requests.get(url,headers=UA,timeout=(3,5),allow_redirects=False,stream=True) as resp:
+            if resp.status_code in (301,302,303,307,308):
+                target=urljoin(url,resp.headers.get("Location",""))
+                return target if allowed_article_url(target) else None
+            if resp.status_code!=200:return None
+            body=bytearray()
+            for chunk in resp.iter_content(16384):
+                body.extend(chunk)
+                if len(body)>400_000:return None
+        soup=BeautifulSoup(bytes(body),"html.parser")
+        # Only an explicitly identified canonical/redirect URL; ordinary links
+        # on the interstitial are not proof of the article identity.
+        candidates=[x.get("href") for x in soup.select('link[rel="canonical"]')]
+        candidates += [x.get("content") for x in soup.select('meta[property="og:url"]')]
+        for x in soup.select('meta[http-equiv]'):
+            if str(x.get("http-equiv","")).lower()=="refresh":
+                match=re.search(r"(?i)url\s*=\s*(.+)",str(x.get("content","")))
+                if match:candidates.append(match.group(1).strip(" '\""))
+        targets={x for x in candidates if allowed_article_url(x)}
+        return next(iter(targets)) if len(targets)==1 else None
+    except (requests.RequestException,ValueError,TypeError):return None
+
 
 def publisher_direct_evidence(row,at=None,full=False):
     p=row.get("payload") or {};url=p.get("url")

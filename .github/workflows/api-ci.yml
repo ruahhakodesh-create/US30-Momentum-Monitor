@@ -1,7 +1,7 @@
 name: US30 API code tests
 on:
   push:
-    branches: [main, impact-reaction-v2, budget-policy-v3, multi-channel-coverage, warsaw-analysis-window, two-horizon-context, dashboard-panel-v1, analysis-reference-fix, api-token-budget-fix, signal-and-cost-fix, official-policy-priority, verification-packets, session-selection-v2, small-triage-exact, cost-first-schedule-v3, morning-weights-queue-v4, unblock-research-v5, materiality-ids-v6, hourly-simple-v7]
+    branches: [main, impact-reaction-v2, budget-policy-v3, multi-channel-coverage, warsaw-analysis-window, two-horizon-context, dashboard-panel-v1, analysis-reference-fix, api-token-budget-fix, signal-and-cost-fix, official-policy-priority, verification-packets, session-selection-v2, small-triage-exact, cost-first-schedule-v3, morning-weights-queue-v4, unblock-research-v5, materiality-ids-v6, hourly-simple-v7, free-source-recovery-v1]
     paths:
       - 'monitor/**'
       - 'tests/**'
@@ -193,4 +193,50 @@ jobs:
           from monitor.common import DB
           from monitor.api_monitor import screen_backlog_release
           print("SESSION_BACKLOG_SCREEN",json.dumps(screen_backlog_release(DB())),flush=True)
+          PYCODE
+
+  free_source_probe:
+    if: github.ref == 'refs/heads/free-source-recovery-v1'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Live source diagnostics (no OpenAI or Exa calls)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          FMP_API_KEY: ${{ secrets.FMP_API_KEY }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: |
+          python - <<'PYCODE'
+          import json, concurrent.futures
+          from unittest.mock import Mock
+          from monitor.common import DB,now
+          from monitor import sources, market, hourly_monitor as h, api_monitor as m
+          db=DB();at=now();symbol=market.lead_contracts(at)["YM=F"]
+          try:
+              q=m.collect_price_bars(Mock(),symbol,at)
+              print("LIVE_YAHOO_PREPOST",json.dumps(q),flush=True)
+          except Exception as e:
+              print("LIVE_YAHOO_PREPOST",type(e).__name__,flush=True)
+          q,status=sources.fmp_ym_quote(db,symbol,at)
+          print("LIVE_FMP_POINT",status,json.dumps(q),flush=True)
+          fund=m.get_fundamentals(db,complete=True)
+          for name,(url,publisher) in market.DIRECT_FEEDS.items():
+              rows,meta=market.read_feed(name,url,at)
+              for row in rows:row["payload"].update(publisher=publisher,theme="macro")
+              with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                  docs=list(pool.map(lambda row:h.collect_docs(row,fund,at),rows[:8]))
+              print("LIVE_DIRECT_FEED",name,meta["status"],len(rows),"ORIGINALS_IN_SAMPLE",sum(bool(x) for x in docs),flush=True)
+          sample=db.get("market_events",{"select":"id,published_at,payload","published_at":"gte."+h.session_start(at).isoformat(),"order":"published_at.desc","limit":"150"})
+          wrappers=[r for r in sample if sources.google_wrapper(r["payload"].get("url"))][:24]
+          with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+              resolved=list(pool.map(lambda r:sources.resolve_google_article(r["payload"]["url"]),wrappers))
+          print("LIVE_GOOGLE_PUBLIC_RESOLUTION",len(wrappers),sum(bool(x) for x in resolved),flush=True)
           PYCODE
