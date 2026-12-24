@@ -389,7 +389,7 @@ def collect_price_bars(db,symbol,at):
     """Populate the green line with actual completed bars, independent of AI."""
     import yfinance as yf
     import math
-    h=yf.Ticker(symbol).history(period="5d",interval="5m",auto_adjust=False,raise_errors=True)
+    h=yf.Ticker(symbol).history(period="5d",interval="5m",auto_adjust=False,prepost=True,raise_errors=True)
     quote=summarize_bars(h,at)
     if h is not None and not h.empty:
         rows=[]
@@ -408,12 +408,20 @@ def collect_market(db):
     try:
         quote=collect_price_bars(db,symbol,at)
     except Exception as e:quote={"status":type(e).__name__}
+    quote.update(provider="Yahoo Finance",quote_kind="COMPLETED_BAR")
+    primary_status=quote.get("status");fallback_status="NOT_NEEDED"
+    if primary_status!="OK":
+        try:
+            fallback,fallback_status=sources.fmp_ym_quote(db,symbol,at)
+            if fallback:quote=fallback
+        except Exception as e:fallback_status=type(e).__name__
     events,health=collect_events(db)
     bucket=at.replace(minute=at.minute//5*5,second=0,microsecond=0).isoformat()
     db.upsert("market_snapshots",[{"bucket":bucket,"captured_at":at.isoformat(),
-       "payload":{"source":"Yahoo Finance, YM futures proxy; delayed possible","dated_contracts":contracts,
-                  "quotes":{symbol:quote},"event_sources":health,"event_count":events}}])
-    return {"quote_status":quote.get("status"),"events":events,"event_sources":{k:v.get("status") for k,v in health.items()}}
+       "payload":{"source":quote.get("provider"),"dated_contracts":contracts,
+                  "quotes":{symbol:quote},"primary_quote_status":primary_status,"fallback_quote_status":fallback_status,
+                  "event_sources":health,"event_count":events}}])
+    return {"quote_status":quote.get("status"),"quote_provider":quote.get("provider"),"quote_fallback":fallback_status,"events":events,"event_sources":{k:v.get("status") for k,v in health.items()}}
 
 def source_rank(payload):
     """Prefer a usable original over an aggregator for the identical title.
