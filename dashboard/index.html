@@ -281,7 +281,7 @@ function makeView(data){
     risk:hasContext?(riskLabel[imp?.risk||c.risk]||'—'):'—',riskTone:hasContext?riskTone(imp?.risk||c.risk):'gray',
     unknown:hasContext&&validFraction(c.unknown_weight)?percent.format(c.unknown_weight):'—',
     impulseValue,impulseTone:invalid?'gray':tone(active),impulseNote,
-    quote:q,quoteTime:q==='—'?'Brak notowania':formatDate(quote.bar_end)+(quote.status==='OK'?' · '+quote.symbol+' · możliwe opóźnienie':' · status: '+(quote.status||'nieustalony')),
+    quote:q,quoteTime:q==='—'?'Brak notowania':formatDate(quote.bar_end)+(quote.status==='OK'?' · '+quote.symbol+' · Yahoo · możliwe opóźnienie':quote.status==='FMP_QUOTE'?' · '+quote.symbol+' · FMP (notowanie punktowe)':' · status: '+(quote.status||'nieustalony')),
     status,statusTone,notice,noticeTone,coverageValue,coverageNote,queueLabel:hourly?'Dokumenty źródłowe':'Oczekujące informacje',queueValue,queueNote,materialityNote,
     checkedAt:formatDate(run?.at),analysisAt:formatDate(c?.analysis_at||latest?.analysisAsOf||latest?.asof),
     weightDate:/^\d{4}-\d{2}-\d{2}/.test(run?.weightDate||'')?'Wagi: zamknięcie '+run.weightDate.slice(8,10)+'.'+run.weightDate.slice(5,7)+'.'+run.weightDate.slice(0,4):'Wagi: —',
