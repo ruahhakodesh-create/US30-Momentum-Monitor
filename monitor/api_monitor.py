@@ -388,7 +388,7 @@ def merge_active(events,prev):
 def yahoo_point_quote(meta,symbol,at):
     """Use only the timestamped last trade for the *same dated* YM contract.
     Metadata is an actual point observation, never a completed OHLC bar."""
-    if not isinstance(meta,dict) or not re.fullmatch(r"YM[HMUZ][0-9]{2}\.CBT",symbol or ""):return None
+    if not callable(getattr(meta,"get",None)) or not re.fullmatch(r"YM[HMUZ][0-9]{2}\.CBT",symbol or ""):return None
     if meta.get("symbol")!=symbol or meta.get("instrumentType")!="FUTURE" or meta.get("exchangeName") not in ("CBT","CBOT"):return None
     price=num(meta.get("regularMarketPrice"));raw=meta.get("regularMarketTime")
     # yfinance may supply an epoch integer or a timezone-aware Timestamp.
