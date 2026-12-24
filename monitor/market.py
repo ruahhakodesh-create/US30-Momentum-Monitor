@@ -12,6 +12,11 @@ from .common import now,stamp,num,roster,NY,clean
 SECTORS="XLB XLC XLE XLF XLI XLK XLP XLRE XLU XLV XLY".split()
 MARKETS=["YM=F","^DJI","ES=F","NQ=F","^VIX","^TNX","DX-Y.NYB","CL=F","GC=F","TLT","HYG"]+SECTORS
 FEEDS={"fed":"https://www.federalreserve.gov/feeds/press_all.xml","bls":"https://www.bls.gov/feed/bls_latest.rss"}
+DIRECT_FEEDS={
+    "publisher_cnbc_top":("https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114","CNBC"),
+    "publisher_cnbc_economy":("https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258","CNBC"),
+    "publisher_bbc_business":("https://feeds.bbci.co.uk/news/business/rss.xml","BBC News"),
+}
 QUERIES={"macro":"Federal Reserve OR CPI OR payrolls OR Treasury yields OR PCE","systemic":"(tariffs OR sanctions OR geopolitical risk) (markets OR stocks)","systemic_energy":"(oil supply OR OPEC OR shipping disruption) (markets OR economy)","systemic_finance":"(financial crisis OR credit stress OR central bank surprise) (markets OR stocks)","sectors":"US stocks sector earnings semiconductor bank energy industrial healthcare market outlook"}
 WIDE={"housing":"US housing mortgage rates construction home improvement outlook","technology":"AI infrastructure semiconductor cloud capex export controls","consumer":"US retail consumer spending credit demand outlook","financial":"US banks credit losses capital rules payment volumes","health":"US Medicare drug pricing FDA health insurance policy","industrial":"US manufacturing aerospace orders tariffs supply chains","energy":"OPEC oil supply energy outlook"}
 def event_time(entry):
@@ -80,6 +85,11 @@ def collect_events(db,wide=False):
                 mirror=meta
                 found,discovery=read_feed("bls_discovery",news_url('"Bureau of Labor Statistics" OR site:bls.gov',wide),at,wide)
                 meta={"status":"DISCOVERY_FALLBACK" if discovery["status"] in HEALTHY_SOURCE_STATES else "UNAVAILABLE","count":len(found),"primary":primary,"mirror":mirror,"discovery":discovery}
+        rows.extend(found);status[name]=meta
+    for name,(url,publisher) in DIRECT_FEEDS.items():
+        found,meta=read_feed(name,url,at,wide,official=False)
+        for row in found:
+            row["payload"].update(publisher=publisher,theme="macro",source_type="DISCOVERY_VERIFY_ORIGINAL")
         rows.extend(found);status[name]=meta
     for name,q in {**QUERIES,**(WIDE if wide else {})}.items():
         found,meta=read_feed(name,news_url(q,wide),at,wide)
