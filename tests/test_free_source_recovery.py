@@ -84,4 +84,54 @@ class FreeSourceRecovery(unittest.TestCase):
         db.get.side_effect=lambda table,params:[] if table=="api_price_bars" else [snap(self.at-timedelta(minutes=1),50100)]
         self.assertNotEqual(impulse.market_context(db,self.at)["last_hour"]["status"],"OK")
 
+    def test_yahoo_metadata_last_trade_is_valid_only_for_fresh_exact_contract(self):
+        meta={"symbol":self.symbol,"instrumentType":"FUTURE","exchangeName":"CBT","regularMarketPrice":50628,
+              "regularMarketTime":(self.at-timedelta(minutes=10)).isoformat()}
+        point=m.yahoo_point_quote(meta,self.symbol,self.at)
+        self.assertEqual(point["status"],"YAHOO_QUOTE")
+        self.assertEqual(point["close"],50628)
+        self.assertEqual(point["quote_kind"],"POINT")
+        for alteration in ({"symbol":"YM=F"},{"regularMarketTime":(self.at-timedelta(minutes=26)).isoformat()},
+                           {"regularMarketTime":(self.at+timedelta(seconds=1)).isoformat()},
+                           {"regularMarketPrice":None},{"instrumentType":"INDEX"}):
+            self.assertIsNone(m.yahoo_point_quote({**meta,**alteration},self.symbol,self.at))
+        self.assertEqual(m.yahoo_point_quote({**meta,"regularMarketTime":int((self.at-timedelta(minutes=10)).timestamp())},self.symbol,self.at),point)
+
+    def test_yahoo_last_trade_never_inserted_as_bar(self):
+        import pandas as pd
+        db=Mock();ticker=Mock()
+        ticker.history.return_value=pd.DataFrame({"Close":[50645.]},index=pd.DatetimeIndex([self.at-timedelta(hours=3)]))
+        ticker.history_metadata={"symbol":self.symbol,"instrumentType":"FUTURE","exchangeName":"CBT","regularMarketPrice":50628,
+                                 "regularMarketTime":pd.Timestamp(self.at-timedelta(minutes=10))}
+        with patch("yfinance.Ticker",return_value=ticker):
+            result=m.collect_price_bars(db,self.symbol,self.at)
+        self.assertEqual(result["status"],"YAHOO_QUOTE")
+        self.assertEqual(result["close"],50628)
+        self.assertEqual(result["completed_bar_status"],"STALE")
+        db.upsert.assert_called_once()
+        self.assertEqual(db.upsert.call_args.args[0],"api_price_bars")
+        self.assertEqual([x["price"] for x in db.upsert.call_args.args[1]],[50645.])
+
+    def test_yahoo_point_avoids_fmp_fallback(self):
+        point={"status":"YAHOO_QUOTE","provider":"Yahoo Finance","quote_kind":"POINT","bar_end":self.at.isoformat(),"close":50628}
+        db=Mock()
+        with patch.object(m,"now",return_value=self.at),patch.object(m,"collect_price_bars",return_value=point),patch.object(sources,"fmp_ym_quote") as fmp,patch.object(m,"collect_events",return_value=(0,{})):
+            out=m.collect_market(db)
+        fmp.assert_not_called()
+        self.assertEqual(out["quote_status"],"YAHOO_QUOTE")
+        self.assertEqual(db.upsert.call_args.args[1][0]["payload"]["quotes"][self.symbol]["quote_kind"],"POINT")
+
+    def test_yahoo_points_compare_but_never_mix_providers(self):
+        db=Mock()
+        def snap(t,price,provider):
+            return {"payload":{"quotes":{self.symbol:{"provider":provider,"status":"YAHOO_QUOTE" if provider=="Yahoo Finance" else "FMP_QUOTE",
+                      "quote_kind":"POINT","bar_end":t.isoformat(),"close":price}}}}
+        earlier=self.at-timedelta(hours=1,minutes=1);recent=self.at-timedelta(minutes=1)
+        db.get.side_effect=lambda table,params:[] if table=="api_price_bars" else [snap(earlier,50000,"Yahoo Finance"),snap(recent,50100,"Yahoo Finance")]
+        obs=impulse.market_context(db,self.at)["last_hour"]
+        self.assertEqual(obs["source"],"Yahoo Finance")
+        self.assertAlmostEqual(obs["pct"],.2)
+        db.get.side_effect=lambda table,params:[] if table=="api_price_bars" else [snap(earlier,50000,"FMP"),snap(recent,50100,"Yahoo Finance")]
+        self.assertNotEqual(impulse.market_context(db,self.at)["last_hour"]["status"],"OK")
+
 if __name__=="__main__":unittest.main()
