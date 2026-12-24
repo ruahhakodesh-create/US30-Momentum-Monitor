@@ -1,0 +1,36 @@
+name: Yahoo dated vs continuous YM
+on:
+  push:
+    branches: [yahoo-ym-continuous-check]
+    paths: ['.github/workflows/yahoo-ym-continuous-check.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Compare actual data ages and source instrument metadata
+        run: |
+          python - <<'PY'
+          import json, yfinance as yf
+          from monitor.common import now
+          from monitor.market import lead_contracts,summarize_bars
+          at=now()
+          for sym in (lead_contracts(at)['YM=F'],'YM=F'):
+              try:
+                  ticker=yf.Ticker(sym)
+                  hist=ticker.history(period='5d',interval='5m',prepost=True,auto_adjust=False,raise_errors=True)
+                  q=summarize_bars(hist,at)
+                  meta=ticker.history_metadata
+                  meta={k:meta.get(k) for k in ('symbol','instrumentType','exchangeName','exchangeTimezoneName','regularMarketTime','regularMarketPrice','shortName','longName') if k in meta}
+                  print('YAHOO_COMPARE',sym,json.dumps(q),json.dumps(meta),flush=True)
+              except Exception as e:
+                  print('YAHOO_COMPARE',sym,type(e).__name__,flush=True)
+          PY
