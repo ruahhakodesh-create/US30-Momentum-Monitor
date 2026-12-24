@@ -30,7 +30,7 @@ jobs:
                   q=summarize_bars(hist,at)
                   meta=ticker.history_metadata
                   meta={k:meta.get(k) for k in ('symbol','instrumentType','exchangeName','exchangeTimezoneName','regularMarketTime','regularMarketPrice','shortName','longName') if k in meta}
-                  print('YAHOO_COMPARE',sym,json.dumps(q),json.dumps(meta),flush=True)
+                  print('YAHOO_COMPARE',sym,json.dumps(q,default=str),json.dumps(meta,default=str),flush=True)
               except Exception as e:
-                  print('YAHOO_COMPARE',sym,type(e).__name__,flush=True)
+                  print('YAHOO_COMPARE',sym,type(e).__name__,str(e)[:160],flush=True)
           PY
