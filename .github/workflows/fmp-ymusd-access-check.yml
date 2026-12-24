@@ -1,0 +1,38 @@
+name: FMP YMUSD access check
+on:
+  push:
+    branches: [fmp-ymusd-access-check]
+    paths: ['.github/workflows/fmp-ymusd-access-check.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: us30-collector
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Check existing FMP credential and endpoints, no inference
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          FMP_API_KEY: ${{ secrets.FMP_API_KEY }}
+        run: |
+          python - <<'PY'
+          from monitor.common import DB,now
+          from monitor.sources import FMP,publication
+          import json
+          client=FMP(DB())
+          for endpoint,params in [('quote',{'symbol':'YMUSD'}),('quote-short',{'symbol':'YMUSD'}),('commodities-list',{}),('batch-commodity-quotes',{'short':'false'})]:
+              data,status=client.get(endpoint,params)
+              ym=[r for r in data or [] if isinstance(r,dict) and r.get('symbol')=='YMUSD']
+              safe=[{k:r[k] for k in ('symbol','price','timestamp','exchange','tradeMonth','currency') if k in r} for r in ym]
+              print('FMP_YMUSD',endpoint,status,json.dumps(safe),flush=True)
+          PY
