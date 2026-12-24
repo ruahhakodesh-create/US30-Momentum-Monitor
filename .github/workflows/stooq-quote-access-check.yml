@@ -1,0 +1,30 @@
+name: Stooq public quote access test
+on:
+  push:
+    branches: [stooq-quote-access-check]
+    paths: ['.github/workflows/stooq-quote-access-check.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Test public CSV endpoint, no bypass or retries
+        run: |
+          python3 - <<'PY'
+          import urllib.request, urllib.parse, urllib.error, csv, io, json
+          for symbol in ('ym.f','aapl.us'):
+              url='https://stooq.com/q/l/?'+urllib.parse.urlencode({'s':symbol,'f':'sd2t2ohlcv','h':'','e':'csv'})
+              try:
+                  request=urllib.request.Request(url,headers={'User-Agent':'US30-Momentum-Monitor/1.0 (public quote availability check)','Accept':'text/csv,text/plain'})
+                  with urllib.request.urlopen(request,timeout=12) as res:
+                      raw=res.read(10000).decode('utf-8','replace')
+                      rows=list(csv.DictReader(io.StringIO(raw)))
+                      record=rows[0] if rows and 'Symbol' in rows[0] and 'Close' in rows[0] else None
+                      print('STOOQ_PROBE',symbol,res.status,res.headers.get('Content-Type'),json.dumps(record) if record is not None else 'NON_CSV '+raw[:160].replace('\n',' '),flush=True)
+              except urllib.error.HTTPError as e:
+                  print('STOOQ_PROBE',symbol,'HTTP',e.code,flush=True)
+              except Exception as e:
+                  print('STOOQ_PROBE',symbol,type(e).__name__,flush=True)
+          PY
