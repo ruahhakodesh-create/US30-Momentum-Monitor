@@ -1,7 +1,7 @@
 name: US30 API code tests
 on:
   push:
-    branches: [main, impact-reaction-v2, budget-policy-v3, multi-channel-coverage, warsaw-analysis-window, two-horizon-context, dashboard-panel-v1, analysis-reference-fix, api-token-budget-fix, signal-and-cost-fix, official-policy-priority, verification-packets, session-selection-v2, small-triage-exact, cost-first-schedule-v3, morning-weights-queue-v4, unblock-research-v5, materiality-ids-v6, hourly-simple-v7, free-source-recovery-v1]
+    branches: [main, impact-reaction-v2, budget-policy-v3, multi-channel-coverage, warsaw-analysis-window, two-horizon-context, dashboard-panel-v1, analysis-reference-fix, api-token-budget-fix, signal-and-cost-fix, official-policy-priority, verification-packets, session-selection-v2, small-triage-exact, cost-first-schedule-v3, morning-weights-queue-v4, unblock-research-v5, materiality-ids-v6, hourly-simple-v7, free-source-recovery-v1, yahoo-point-quote-recovery]
     paths:
       - 'monitor/**'
       - 'tests/**'
@@ -239,4 +239,40 @@ jobs:
           with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
               resolved=list(pool.map(lambda r:sources.resolve_google_article(r["payload"]["url"]),wrappers))
           print("LIVE_GOOGLE_PUBLIC_RESOLUTION",len(wrappers),sum(bool(x) for x in resolved),flush=True)
+          PYCODE
+
+  yahoo_point_probe:
+    if: github.ref == 'refs/heads/yahoo-point-quote-recovery'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Check actual quote recovery (no database writes or AI)
+        run: |
+          python - <<'PYCODE'
+          import json
+          from unittest.mock import Mock
+          from monitor.common import now
+          from monitor.api_monitor import collect_price_bars
+          from monitor.market import lead_contracts
+          at=now();db=Mock();sym=lead_contracts(at)["YM=F"]
+          q=collect_price_bars(db,sym,at)
+          print("LIVE_YAHOO_RECOVERY",sym,json.dumps(q,default=str),flush=True)
+          if q.get('status')!='YAHOO_QUOTE':
+              import yfinance as yf
+              from monitor.api_monitor import yahoo_point_quote
+              t=yf.Ticker(sym);t.history(period='5d',interval='5m',prepost=True,auto_adjust=False,raise_errors=True)
+              meta=t.history_metadata
+              keys=('symbol','instrumentType','exchangeName','regularMarketTime','regularMarketPrice')
+              print('LIVE_YAHOO_POINT_FIELDS',json.dumps({k:meta.get(k) for k in keys},default=str),flush=True)
+              print('LIVE_YAHOO_VALIDATION',json.dumps(yahoo_point_quote(meta,sym,now()),default=str),flush=True)
+          if q.get("status")=="YAHOO_QUOTE":
+              assert q["quote_kind"]=="POINT" and q["age_min"]<=25
+              assert all(x.args[0]=="api_price_bars" for x in db.upsert.call_args_list)
           PYCODE
