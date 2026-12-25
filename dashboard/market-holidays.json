@@ -1,0 +1,12 @@
+{
+  "market": "CME/CBOT E-mini Dow (YM)",
+  "source": "https://www.cmegroup.com/trading-hours",
+  "calendarThrough": "2027-12-31",
+  "fullClosures": {
+    "2026-01-01": "Nowy Rok",
+    "2026-12-25": "Boże Narodzenie",
+    "2027-01-01": "Nowy Rok",
+    "2027-03-26": "Wielki Piątek",
+    "2027-12-24": "Boże Narodzenie (dzień obserwowany)"
+  }
+}

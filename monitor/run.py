@@ -5,7 +5,10 @@ from . import hourly_monitor as h, analysis_window
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--mode",choices=["daily","market","all","check","weights"],required=True)
-    a=parser.parse_args();db=DB()
+    a=parser.parse_args()
+    if a.mode != "check" and analysis_window.holiday_at(now()):
+        print("MARKET_HOLIDAY_SKIP",flush=True);return
+    db=DB()
     runid=os.getenv("GITHUB_RUN_ID","local-"+stamp())+"-"+os.getenv("GITHUB_RUN_ATTEMPT","1")+"-"+a.mode
     at=stamp();summary={};status="OK"
     try:
@@ -20,7 +23,7 @@ def main():
         elif a.mode in ("daily","all"):
             from .daily import run_daily
             day=now().astimezone(analysis_window.WARSAW).date().isoformat()
-            if now().astimezone(analysis_window.WARSAW).weekday()<5 and (h.m.control(db,"hourly_daily") or {}).get("day")!=day:
+            if analysis_window.is_trading_day(now().astimezone(analysis_window.WARSAW).date()) and (h.m.control(db,"hourly_daily") or {}).get("day")!=day:
                 summary["daily"]=run_daily(db);db.rpc("monitor_retention")
                 h.m.set_control(db,"hourly_daily",{"day":day,"at":stamp()})
             if a.mode=="daily":

@@ -1,6 +1,6 @@
 """External dispatch only; Python enforces Warsaw wall-clock hours."""
 from datetime import datetime, timezone
-from .analysis_window import WARSAW, is_open
+from .analysis_window import WARSAW, is_open, is_trading_day
 
 DISPATCH_MODES = ("market", "weights", "daily")
 
@@ -13,7 +13,7 @@ def due(mode, at=None):
     at = at or datetime.now(timezone.utc)
     local = at.astimezone(WARSAW)
     minutes = local.hour * 60 + local.minute
-    if local.weekday() >= 5:
+    if not is_trading_day(local.date()):
         return False
     if mode == "market":
         return is_open(at)

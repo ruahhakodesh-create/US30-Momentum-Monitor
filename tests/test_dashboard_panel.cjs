@@ -55,6 +55,8 @@ v=ctx.view({...data,directionalContext:{...data.directionalContext,confirmed_dir
 assert.equal(v.direction,'WSTRZYMANY');assert.equal(v.directionTone,'gray');
 v=ctx.view({...data,serverTime:'2026-12-26T11:00:00Z',run:{...data.run,status:'OK',at:'2026-12-26T10:59:00Z'}});
 assert.equal(v.status,'Poza godzinami analiz');assert.equal(v.direction,'WSTRZYMANY');
+v=ctx.view({...data,serverTime:'2026-12-25T11:00:00Z',marketHoliday:{day:'2026-12-25',name:'Boże Narodzenie'},run:{...data.run,status:'OK',at:'2026-12-25T10:59:00Z'}});
+assert.equal(v.status,'Przerwa świąteczna');assert.equal(v.direction,'WSTRZYMANY');assert.equal(v.statusTone,'gray');assert.match(v.notice,/Boże Narodzenie/);
 v=ctx.view({...data,directionalContext:null});
 assert.equal(v.direction,'OCZEKIWANIE');assert.equal(v.unknown,'—');assert.equal(v.risk,'—');
 v=ctx.view({});

@@ -206,11 +206,13 @@ function makeView(data){
   const checked=validDate(run?.at),server=validDate(data?.serverTime);
   const local=server===null?null:Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Warsaw',weekday:'short',hour:'2-digit',hourCycle:'h23'}).formatToParts(new Date(server)).map(x=>[x.type,x.value]));
   const outside=local&&(['Sat','Sun'].includes(local.weekday)||Number(local.hour)<9||Number(local.hour)>=21);
-  const paused=run?.analysis==='OUTSIDE_ANALYSIS_WINDOW'||outside;
+  const holiday=data?.marketHoliday;
+  const paused=!!holiday||run?.analysis==='OUTSIDE_ANALYSIS_WINDOW'||outside;
   // Existing dashboard freshness rule, not an analytical or trading threshold.
   const stale=checked!==null&&server!==null&&server-checked>(run?.architecture==='hourly_information_v1'?85:45)*60000;
   let status='Oczekiwanie',statusTone='gray',notice='',noticeTone='gray';
-  if(paused){status='Poza godzinami analiz';notice='Analizy są wstrzymane poza pn–pt 09:00–21:00 PL. Widoczne informacje pochodzą z wcześniejszej oceny.'}
+  if(holiday){status='Przerwa świąteczna';notice='Rynek YM zamknięty – '+holiday.name+'. Analizy wznowią się automatycznie w następnym dniu handlowym. Widoczne informacje pochodzą z wcześniejszej oceny.'}
+  else if(paused){status='Poza godzinami analiz';notice='Analizy są wstrzymane poza pn–pt 09:00–21:00 PL. Widoczne informacje pochodzą z wcześniejszej oceny.'}
   else if(run?.status==='ERROR'||data?.collector?.status==='FAILED'&&(!run||validDate(data.collector.captured_at)>=checked)){
     status='Błąd systemu';statusTone='red';notice='Błąd ostatniego wykonania. Nie traktuj zapisanej oceny jako aktualnej.';noticeTone='red';
   }else if(run?.status==='BUDGET_LIMIT'||run?.budgetDeferred){status='Ograniczenie budżetu';statusTone='red';notice='Nie wszystkie informacje zostały zweryfikowane z powodu limitu API.';noticeTone='red'}

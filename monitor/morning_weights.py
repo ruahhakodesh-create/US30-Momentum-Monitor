@@ -3,7 +3,7 @@ from datetime import datetime,timedelta
 import math
 import yfinance as yf
 from .common import NY,now
-from .analysis_window import WARSAW
+from .analysis_window import WARSAW, is_trading_day
 from . import sources
 
 KEY="morning_index_weights"
@@ -46,12 +46,12 @@ def fetch(roster,at):
 def expected_date(at):
     # Retry hint only; a holiday can legitimately have an older close.
     day=at.astimezone(NY).date()-timedelta(days=1)
-    while day.weekday()>=5:day-=timedelta(days=1)
+    while not is_trading_day(day):day-=timedelta(days=1)
     return day.isoformat()
 
 def due(at):
     local=at.astimezone(WARSAW)
-    return local.weekday()<5 and (8*60+30)<=local.hour*60+local.minute<13*60+15
+    return is_trading_day(local.date()) and (8*60+30)<=local.hour*60+local.minute<13*60+15
 
 def refresh(db,at=None):
     at=at or now()

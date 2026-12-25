@@ -45,5 +45,8 @@ async function get(){
  // A new information analysis wins over stale reaction state.
  rows=[base,{...base,id:'b',asof:t2,direction:'DOWN'}];
  data=await get();assert.equal(data.signals.at(-1).direction,'DOWN');assert.equal(data.impulse,null);assert.equal(data.directionalContext,null);
+ Date.now=()=>Date.parse('2026-12-25T11:00:00Z');data=await get();
+ assert.equal(data.marketHoliday.name,'Boże Narodzenie');
+ Date.now=()=>Date.parse('2026-12-28T08:00:00Z');data=await get();assert.equal(data.marketHoliday,null);
  console.log('PASS reaction transitions, history expiry, newer information analysis');
 })().catch(e=>{console.error(e);process.exit(1)});

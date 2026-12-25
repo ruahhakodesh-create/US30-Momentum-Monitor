@@ -25,7 +25,7 @@ class AnalysisWindowTests(unittest.TestCase):
 
     def test_no_paid_openai_or_exa_when_closed(self):
         from monitor import api_monitor as m, exa_research as exa
-        for closed in [self.utc(12,20),datetime(2026,12,19,12,tzinfo=timezone.utc),datetime(2026,12,20,12,tzinfo=timezone.utc)]:
+        for closed in [datetime(2026,12,25,12,tzinfo=timezone.utc),self.utc(12,20),datetime(2026,12,19,12,tzinfo=timezone.utc),datetime(2026,12,20,12,tzinfo=timezone.utc)]:
             db=Mock()
             with patch.object(m,"now",return_value=closed),patch.object(m.requests,"post") as post:
                 with self.assertRaises(w.WindowClosed):
@@ -34,6 +34,31 @@ class AnalysisWindowTests(unittest.TestCase):
             with patch.dict("os.environ",{"EXA_API_KEY":"synthetic"}),patch.object(exa.requests,"post") as post,patch.object(exa,"exa_usage") as usage:
                 self.assertEqual(exa.exa_search(db,{"event_key":"e"},closed),[])
                 post.assert_not_called();usage.assert_not_called()
+
+    def test_holiday_paid_window_and_first_following_session(self):
+        at=datetime(2026,12,25,12,tzinfo=timezone.utc)
+        self.assertFalse(w.is_open(at))
+        with self.assertRaisesRegex(w.WindowClosed,w.HOLIDAY_REASON):
+            w.require_open(at)
+        self.assertTrue(w.is_open(datetime(2026,12,28,8,tzinfo=timezone.utc)))
+        from monitor import hourly_monitor as h, morning_weights as weights
+        monday=datetime(2026,12,28,9,tzinfo=timezone.utc)
+        self.assertEqual(h.session_start(monday).date().isoformat(),"2026-12-24")
+        self.assertEqual(weights.expected_date(monday),"2026-12-24")
+        db=Mock()
+        self.assertFalse(h.claim(db,at))
+        db.assert_not_called()
+        with patch.object(h,"now",return_value=at):
+            self.assertEqual(h.run(db,"test","market")[0],"PAUSED")
+        db.get.assert_not_called()
+
+    def test_collector_entrypoint_skips_before_database_or_sources(self):
+        from monitor import run
+        at=datetime(2026,12,25,12,tzinfo=timezone.utc)
+        for mode in ("market","weights","daily","all"):
+            with patch.object(run,"now",return_value=at),patch.object(run,"DB") as db,patch("sys.argv",["monitor.run","--mode",mode]):
+                run.main()
+                db.assert_not_called()
 
     def test_reservation_crossing_cutoff_does_not_send_request(self):
         from monitor import api_monitor as m

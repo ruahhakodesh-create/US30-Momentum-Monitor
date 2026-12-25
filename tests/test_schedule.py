@@ -30,3 +30,14 @@ class ScheduleTests(unittest.TestCase):
             with self.assertRaises(ValueError):mode_for("market",event)
         for mode in ("all","check",""):
             with self.assertRaises(ValueError):mode_for(mode)
+
+    def test_full_ym_holiday_blocks_all_modes_and_next_session_resumes(self):
+        for mode, hour, minute in [("weights",7,30),("market",8,0),("daily",12,30)]:
+            self.assertFalse(due(mode,utc(12,25,hour,minute)))
+            self.assertTrue(due(mode,utc(12,28,hour,minute)))
+        for day in [(2027,1,1),(2027,3,26),(2027,12,24)]:
+            for mode in DISPATCH_MODES:
+                self.assertFalse(due(mode,datetime(*day,12,30,tzinfo=timezone.utc)))
+        # Equity cash-market holidays can have an abbreviated YM session.
+        self.assertTrue(due("market",utc(4,3,8,0)))
+        self.assertTrue(due("market",utc(11,26,8,0)))

@@ -1,3 +1,10 @@
+const holidayCalendar=require('../market-holidays.json');
+function marketHolidayAt(at){
+  const parts=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Warsaw',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(at).map(x=>[x.type,x.value]));
+  const day=parts.year+'-'+parts.month+'-'+parts.day;
+  const name=holidayCalendar.fullClosures[day];
+  return name?{day,name}:null;
+}
 async function query(table, params) {
   const base=process.env.SUPABASE_URL, key=process.env.SUPABASE_SECRET_KEY;
   if (!base || !key) throw Error('configuration');
@@ -75,7 +82,7 @@ module.exports=async function handler(req,res) {
       directionalContext:joinedContext,
       impulse:current?{at:current.at,status:current.status,raw:current.raw_scores||null,adjusted:current.adjusted_scores||null,effectiveDirection:current.effective_direction||null,risk:current.risk||null,marketComparison:current.market_comparison||null,marketObservations:current.market_observations||null,initialPct:current.initial_pct??null,currentPct:current.current_pct??null,factor:current.factor??null,symbol:current.symbol||null,eventTime:current.event_time||null,suspended:!!current.suspended_until_new_analysis}:null,
       collector:collector[0]?{captured_at:collector[0].captured_at,status:collector[0].status,mode:collector[0].mode}:null,
-      macro:{calendarAt:cal.at||null,calendarHealth:cal.health||{},upcoming,watch:{target:watch.target||null,status:watch.status||null,events:watch.events||0,completed_at:watch.completed_at||null}},serverTime:new Date().toISOString()});
+      macro:{calendarAt:cal.at||null,calendarHealth:cal.health||{},upcoming,watch:{target:watch.target||null,status:watch.status||null,events:watch.events||0,completed_at:watch.completed_at||null}},marketHoliday:marketHolidayAt(new Date(Date.now())),serverTime:new Date(Date.now()).toISOString()});
   } catch {
     return res.status(503).json({error:'DATABASE'});
   }

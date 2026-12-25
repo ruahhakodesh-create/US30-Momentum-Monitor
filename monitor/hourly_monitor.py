@@ -36,7 +36,7 @@ def claim(db,at=None):
 def session_start(at):
     local=at.astimezone(NY)
     d=local.date()-timedelta(days=1)
-    while d.weekday()>=5:d-=timedelta(days=1)
+    while not aw.is_trading_day(d):d-=timedelta(days=1)
     return datetime.combine(d,time(16),NY)
 
 def clean_text(s):
@@ -340,6 +340,8 @@ def normalize(result,fund,docs,headlines,policy):
     return out,w,impact,events,missing
 
 def run(db,runid,mode):
+    if aw.holiday_at(now()):
+        return "PAUSED", {"analysis":aw.HOLIDAY_REASON,"paid_searches":0}
     report={"architecture":VERSION,"scoring_method":scoring.METHOD,"paid_searches":0,"slot":slot(now())};status="OK";fund=None
     try:
         # All original sources and all weights are collected by Python.
