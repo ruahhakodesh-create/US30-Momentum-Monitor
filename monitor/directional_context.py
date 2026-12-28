@@ -137,6 +137,8 @@ def snapshot(signal, coverage=None, at=None, checked_at=None,current_weights=Non
         # the required directional support; historical signal is immutable.
         if reweighted and signal["direction"] in SIGN and (context["combined_direction"]!=signal["direction"] or (method!=scoring.METHOD and context["daily_direction"]!=signal["direction"])):
             context=evaluate(aa,weights,"NO_DATA",signal["risk"],method)
+        context["signal_policy"]=e.get("signal_policy")
+        context["signal_basis"]=e.get("signal_basis")
         context["weight_date"]=weight_date if weights is current_weights and weight_date else e.get("weight_date")
         context["weights_recomputed"]=reweighted
     except (KeyError,ValueError,TypeError):
