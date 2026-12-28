@@ -157,6 +157,65 @@ class ImpulseTests(unittest.TestCase):
             state=p.reaction_state(Mock(),sig,self.at,market={"last_hour":{"status":"OK","pct":.4}})
         self.assertEqual(state["raw_scores"],state["adjusted_scores"])
         self.assertEqual(state["effective_direction"],"UP")
+    def test_cumulative_opposition_survives_aligned_hour(self):
+        # A cumulative rise opposes a bearish bias even during a small correction.
+        obs={"since_bias":{"status":"OK","pct":.32},"last_hour":{"status":"OK","pct":-.02}}
+        r=p.compare_market(obs,"DOWN")
+        self.assertEqual(r["status"],"OPPOSITE")
+        self.assertEqual(r["window"],"since_bias")
+        self.assertTrue(r["cumulative_opposition"])
+
+    def test_recent_opposition_with_aligned_cumulative_reaction_is_mixed(self):
+        r=p.compare_market({"since_bias":{"status":"OK","pct":.32},"last_hour":{"status":"OK","pct":-.02}},"UP")
+        self.assertEqual(r["status"],"MIXED")
+        self.assertFalse(r["material_opposition"])
+
+    def test_new_documented_material_surprise_can_start_new_window(self):
+        old={"information_direction":"UP","bias_since":self.t.isoformat(),"analysis_id":"old",
+             "assessed_at":self.t.isoformat(),"signal_event_keys":["oldfact"]}
+        event_at=self.t+timedelta(minutes=30)
+        sig={**self.signal(),"asof":self.at.isoformat(),"evidence":{
+             **self.signal()["evidence"],"signal_policy":"documented_active_v1","signal_basis":"ACTIVE",
+             "signal_event_keys":["e"],"assessments":[{**a,"activity":"NEW_SURPRISE"} for a in self.aa],
+             "active_events":[{"event_key":"e","fact_time":event_at.isoformat(),"fact_time_precision":"TIMESTAMP"}]}}
+        self.assertEqual(p.bias_anchor(sig,old,self.at),event_at)
+        # Repeated/carry-forward fact never restarts memory.
+        self.assertEqual(p.bias_anchor(sig,{**old,"signal_event_keys":["e"]},self.at),self.t)
+
+    def test_bias_anchor_persists_across_analysis_ids_not_days_or_signs(self):
+        at=self.at+timedelta(hours=2)
+        old={"information_direction":"UP","bias_since":self.t.isoformat()}
+        sig={**self.signal(),"id":"new","asof":self.at.isoformat()}
+        self.assertEqual(p.bias_anchor(sig,old,at),self.t)
+        self.assertEqual(p.bias_anchor({**sig,"direction":"DOWN"},old,at),self.at)
+        self.assertIsNone(p.bias_anchor(sig,old,at+timedelta(days=1)))
+
+    def test_current_policy_suspends_even_nonmaterial_conflicting_cumulative_move(self):
+        anchor=self.t
+        sig={**self.signal(),"id":"new","asof":self.at.isoformat(),"evidence":{
+            **self.signal()["evidence"],"signal_policy":"documented_active_v1","scoring_method":p.scoring.METHOD}}
+        old={"information_direction":"UP","bias_since":anchor.isoformat()}
+        market={"bias_anchor":anchor.isoformat(),"since_bias":{"status":"OK","pct":-.12},
+                "last_hour":{"status":"OK","pct":.02}}
+        with patch.object(p,"load_reaction",return_value={"status":"NO_CLEAR_REACTION"}):
+            result=p.reaction_state(Mock(),sig,self.at+timedelta(hours=1),market,old)
+        self.assertEqual(result["effective_direction"],"NO_DATA")
+        self.assertEqual(result["market_comparison"]["window"],"since_bias")
+        self.assertFalse(result["market_comparison"]["material_opposition"])
+
+    def test_missing_cumulative_does_not_clear_previous_contradiction(self):
+        anchor=self.t
+        sig={**self.signal(),"id":"new","asof":self.at.isoformat(),"evidence":{
+            **self.signal()["evidence"],"signal_policy":"documented_active_v1","scoring_method":p.scoring.METHOD}}
+        old={"information_direction":"UP","bias_since":anchor.isoformat(),
+             "market_comparison":{"status":"OPPOSITE","window":"since_bias","observation":{"status":"OK","pct":-.12}}}
+        market={"bias_anchor":anchor.isoformat(),"since_bias":{"status":"MISSING_BASELINE"},
+                "last_hour":{"status":"OK","pct":.02}}
+        with patch.object(p,"load_reaction",return_value={"status":"NO_CLEAR_REACTION"}):
+            result=p.reaction_state(Mock(),sig,self.at+timedelta(hours=1),market,old)
+        self.assertEqual(result["effective_direction"],"NO_DATA")
+        self.assertTrue(result["market_comparison"]["carried_opposition"])
+
     def test_validation_all_30_and_weighted_output(self):
         tickers=[f"T{i:02}" for i in range(30)]
         fund={"roster":tickers,"rows":[{"ticker":x,"weight":1/30} for x in tickers]}
