@@ -108,7 +108,7 @@ def prepare_api_request(db,model,stage,instructions,data,max_output,search_calls
           "max_output_tokens":max_output,
           "reasoning":{"effort":"medium" if model==SOL else "low"},
           "text":{"format":{"type":"json_object"}}}
-    uncached=stage in ("hourly_analysis","hourly_screen") and not search_calls
+    uncached=stage=="hourly_analysis" and not search_calls
     if uncached:
         # Hourly packets change; explicit mode without breakpoints disables paid cache writes.
         body["prompt_cache_options"]={"mode":"explicit"}
