@@ -10,9 +10,9 @@ class HourlyTests(unittest.TestCase):
         self.fund={"day":"2026-12-22","roster":self.roster,"rows":[{"ticker":t,"weight":1/30,"eps_trend":[{"current":2}]} for t in self.roster]}
         self.policy={"companies":{t:{"transport":"COVERED"} for t in self.roster}}
         self.docs=[{"id":"D0","key":"real","text":"The central bank increased the capital requirement for the institution.","url":"https://example.com/doc","time":self.at.isoformat(),"precision":"TIMESTAMP"}]
-        self.result={"direction":"DOWN","risk":"HIGH","strength":"MODERATE","headline":"Test","reason":"Test","fundamental_summary":"Test","daily_summary":"Test","invalidation":"Test",
+        self.result={"direction":"DOWN","risk":"HIGH","strength":"MODERATE","signal_basis":"ACTIVE","signal_evidence":["D0"],"headline":"Test","reason":"Test","fundamental_summary":"Test","daily_summary":"Test","invalidation":"Test",
                      "facts":[{"id":"D0","fact":"Wymogi wzrosły.","quote":"increased the capital requirement for the institution"}],
-                     "rows":{t:{"f":1,"d":-3,"c":-2,"fr":"Test","dr":"Test","cr":"Test","evidence":["D0"],"impulse":"D0","basis":"VERIFIED_IMPULSE","blockers":[]} for t in self.roster}}
+                     "rows":{t:{"f":1,"d":-3,"c":-2,"fr":"Test","dr":"Test","cr":"Test","evidence":["D0"],"impulse":"D0","basis":"VERIFIED_IMPULSE","activity":"NEW_SURPRISE","blockers":[]} for t in self.roster}}
     def test_exact_hour_and_weekend(self):
         state={"activation":{"enabled":True}}
         db=Mock()
@@ -37,20 +37,48 @@ class HourlyTests(unittest.TestCase):
         out,*_=h.normalize(self.result,self.fund,self.docs,[],self.policy)
         self.assertEqual(len(out["assessments"]),30)
         self.assertEqual(out["assessments"][0]["daily"],"UNKNOWN")
-    def test_background_decides_when_daily_is_neutral(self):
+    def test_background_is_pressure_not_active_intraday_signal(self):
         for row in self.result["rows"].values():
-            row.update(f=2,d=0,c=0,basis="NO_MATERIAL_IMPULSE",impulse=None,evidence=[])
+            row.update(f=2,d=0,c=0,basis="NO_MATERIAL_IMPULSE",activity="NO_MATERIAL_IMPULSE",impulse=None,evidence=[])
+        self.result.update(direction="NEUTRAL",signal_basis="PRESSURE_ONLY",signal_evidence=[])
         out,w,impact,events,missing=h.normalize(self.result,self.fund,self.docs,[],self.policy)
-        self.assertEqual(out["direction"],"UP")
-        self.assertEqual(out["proposed_direction"],"DOWN")
+        self.assertEqual(out["direction"],"NEUTRAL")
+        self.assertEqual(out["known_direction"],"UP")
         self.assertEqual(impact["daily"]["net"],0)
         self.assertGreater(impact["combined"]["net"],0)
     def test_background_can_dominate_an_opposite_daily_impulse(self):
         for row in self.result["rows"].values():row.update(f=3,d=-1,c=2)
         out,w,impact,events,missing=h.normalize(self.result,self.fund,self.docs,[],self.policy)
-        self.assertEqual(out["direction"],"UP")
+        self.assertEqual(out["direction"],"NO_DATA")
+        self.assertEqual(out["known_direction"],"UP")
         self.assertLess(impact["daily"]["net"],0)
         self.assertGreater(impact["combined"]["net"],0)
+    def test_weak_pressure_does_not_generate_active_direction(self):
+        self.result["strength"]="WEAK"
+        out,_,impact,_,_=h.normalize(self.result,self.fund,self.docs,[],self.policy)
+        self.assertLess(impact["combined"]["net"],0)
+        self.assertEqual(out["direction"],"NEUTRAL")
+        self.assertEqual(out["signal_basis"],"PRESSURE_ONLY")
+
+    def test_known_fact_cannot_keep_directional_daily_score(self):
+        for row in self.result["rows"].values():row["activity"]="KNOWN_NO_INCREMENT"
+        out,_,impact,_,_=h.normalize(self.result,self.fund,self.docs,[],self.policy)
+        self.assertEqual(out["direction"],"NO_DATA")
+        self.assertAlmostEqual(impact["daily"]["unknown_bound"],1)
+        for row in self.result["rows"].values():
+            row.update(d=0,c=1,basis="NO_MATERIAL_IMPULSE",impulse=None)
+        self.result.update(direction="NEUTRAL",signal_basis="PRESSURE_ONLY",signal_evidence=[])
+        out,_,impact,_,_=h.normalize(self.result,self.fund,self.docs,[],self.policy)
+        self.assertEqual(out["direction"],"NEUTRAL")
+        self.assertAlmostEqual(impact["daily"]["net"],0)
+        self.assertGreater(impact["fundamental"]["net"],0)
+
+    def test_active_verdict_requires_matching_verified_evidence(self):
+        self.result["signal_evidence"]=["D999"]
+        out,*_=h.normalize(self.result,self.fund,self.docs,[],self.policy)
+        self.assertEqual(out["direction"],"NO_DATA")
+        self.assertEqual(out["signal_basis"],"INCONSISTENT_VERDICT")
+
     def test_inconsistent_combined_grade_does_not_invent_new_score(self):
         for row in self.result["rows"].values():row.update(f=3,d=-2,c=-1)
         out,w,impact,events,missing=h.normalize(self.result,self.fund,self.docs,[],self.policy)
