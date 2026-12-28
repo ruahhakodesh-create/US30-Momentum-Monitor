@@ -105,32 +105,27 @@ assert.equal(v.direction,'WSTRZYMANY');
 v=ctx.view({...opposed,impulse:{...opposed.impulse,effectiveDirection:'DOWN'},directionalContext:{...opposed.directionalContext,confirmed_direction:'DOWN',combined_direction:'DOWN'}});
 assert.equal(v.direction,'RYNEK PRZECIWNY');
 
-// Revised scoring: show the combined direction on the primary panel even if
-// the daily pressure or observed reaction points the other way.
+// A signed weighted balance is not the active signal, and old results
+// must not appear as if produced by the new methodology.
 const revised={...weak,directionalContext:{...weak.directionalContext,scoring_method:'strength_cross_v2',state:'BACKGROUND_WEAKENED',bias:'UP',
   combined_direction:'UP',combined_known_direction:'UP',confirmed_direction:'UP',daily_direction:'DOWN',fundamental_direction:'UP',
   scores:{fundamental:{net:.3},daily:{net:-.1},combined:{net:.2,unknown_bound:0}}},
-  impulse:{effectiveDirection:'NO_DATA',suspended:true,marketComparison:{status:'OPPOSITE',direction:'UP',observation:{...observed,pct:-.4}}}
+  impulse:{effectiveDirection:'NO_DATA',suspended:true,marketComparison:{status:'OPPOSITE',direction:'UP',window:'since_bias',observation:{...observed,pct:-.4}}}
 };
 v=ctx.view(revised);
-assert.equal(v.direction,'WZROSTOWY');
-assert.equal(v.confirmationValue,'RYNEK NIE POTWIERDZA');
-assert.equal(v.verdict,'Osłabienie kierunku');
-assert.equal(v.impulseValue,'PRZECIWNA');
-assert.match(v.hint,/\+20,00 pkt/);
-assert.match(v.fundNote,/\+30,00 pkt/);
-assert.match(v.dailyNote,/−10,00 pkt|-10,00 pkt/);
-v=ctx.view({...revised,run:{...revised.run,status:'BUDGET_LIMIT'}});
+assert.equal(v.direction,'OCZEKIWANIE NA NOWĄ OCENĘ');assert.equal(v.directionTone,'gray');assert.equal(v.confirmationValue,'POPRZEDNIA METODA');
+assert.match(v.hint,/\+20,00 pkt/);assert.match(v.fundNote,/\+30,00 pkt/);
+const current={...revised,directionalContext:{...revised.directionalContext,signal_policy:'documented_active_v1',signal_basis:'ACTIVE'}};
+v=ctx.view(current);
+assert.equal(v.direction,'RYNEK PRZECIWNY');assert.equal(v.directionTone,'gray');assert.equal(v.confirmationValue,'RYNEK NIE POTWIERDZA');
+assert.match(v.hint,/Od początku tej przewagi/);
+v=ctx.view({...current,run:{...current.run,status:'BUDGET_LIMIT'}});
 assert.equal(v.direction,'WSTRZYMANY');
-const partialCross={...revised,directionalContext:{...revised.directionalContext,combined_direction:'NO_DATA',confirmed_direction:'NO_DATA',combined_known_direction:'DOWN',state:'REVERSAL_RISK',scores:{...revised.directionalContext.scores,combined:{net:-.0316,unknown_bound:.0455}}},impulse:{effectiveDirection:'NO_DATA',marketComparison:{status:'OPPOSITE',direction:'DOWN',observation:observed}}};
-v=ctx.view(partialCross);
-assert.equal(v.direction,'PRZEWAGA SPADKOWA');
-assert.equal(v.directionTone,'gray');
-assert.equal(v.confirmationValue,'RYNEK NIE POTWIERDZA');
-assert.match(v.hint,/Brak potwierdzenia/);
-v=ctx.view({...revised,directionalContext:{...revised.directionalContext,combined_direction:'NEUTRAL',combined_known_direction:'NEUTRAL',confirmed_direction:'NEUTRAL'},impulse:{marketComparison:{status:'NO_INFORMATION_BIAS',observation:observed}}});
-assert.equal(v.direction,'NEUTRALNY');assert.equal(v.confirmationValue,'BRAK PRZEWAGI');
-assert.equal(v.impulseValue,'BRAK KIERUNKU DO WERYFIKACJI');
-v=ctx.view({...revised,impulse:{effectiveDirection:'UP',marketComparison:{status:'ALIGNED',direction:'DOWN',observation:observed}}});
-assert.equal(v.confirmationValue,'NIEZWERYFIKOWANA CENĄ');
-console.log('PASS revised combined direction, independent price validation, uncertainty');
+const pressure={...current,directionalContext:{...current.directionalContext,signal_basis:'PRESSURE_ONLY',confirmed_direction:'NEUTRAL'}};
+v=ctx.view({...pressure,impulse:{effectiveDirection:'NEUTRAL',marketComparison:{status:'ALIGNED',direction:'UP',observation:observed}}});
+assert.equal(v.direction,'BRAK SYGNAŁU');assert.equal(v.directionTone,'gray');assert.match(v.hint,/Brak materialnej aktywnej przewagi/);
+v=ctx.view({...current,impulse:{effectiveDirection:'UP',marketComparison:{status:'ALIGNED',direction:'UP',observation:observed}}});
+assert.equal(v.direction,'WZROSTOWY');assert.equal(v.confirmationValue,'REAKCJA ZGODNA');
+v=ctx.view({...current,impulse:{effectiveDirection:'UP',marketComparison:{status:'MIXED',direction:'UP',observation:observed}}});
+assert.equal(v.confirmationValue,'REAKCJA MIESZANA');
+console.log('PASS weighted pressure separate from active signal, cumulative disagreement, legacy and unavailable states');
