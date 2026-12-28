@@ -148,6 +148,7 @@ truncate public.api_calls;
 \ir ../db/hourly_overflow_policy.sql
 do $$
 begin
+  if public.monitor_api_remaining()<>3 then raise exception 'Daily cap not 3 USD'; end if;
   if public.monitor_api_stage_remaining('hourly_screen','gpt-6-luna')<>.25 then raise exception 'Overflow allowance'; end if;
   if public.monitor_reserve_api('hourly_screen','gpt-6.2-sol',.01) is not null then raise exception 'Wrong screening model'; end if;
   if public.monitor_reserve_api('hourly_screen','gpt-6-luna',.26) is not null then raise exception 'Screening cap bypass'; end if;
