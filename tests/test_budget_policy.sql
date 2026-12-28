@@ -141,3 +141,20 @@ begin
   if public.monitor_api_remaining()<>.25 then raise exception 'Hourly lifetime cap'; end if;
 end $$;
 select 'PASS single hourly Sol and guarded date-dependent budget' as result;
+
+-- Overflow screening is a bounded pre-processing stage, never a second
+-- directional model call. Retain the global and per-call protections.
+truncate public.api_calls;
+\ir ../db/hourly_overflow_policy.sql
+do $$
+begin
+  if public.monitor_api_stage_remaining('hourly_screen','gpt-6-luna')<>.25 then raise exception 'Overflow allowance'; end if;
+  if public.monitor_reserve_api('hourly_screen','gpt-6.2-sol',.01) is not null then raise exception 'Wrong screening model'; end if;
+  if public.monitor_reserve_api('hourly_screen','gpt-6-luna',.26) is not null then raise exception 'Screening cap bypass'; end if;
+  if public.monitor_reserve_api('hourly_screen','gpt-6-luna',.1) is null then raise exception 'Screening declined'; end if;
+  if public.monitor_api_stage_remaining('hourly_screen','gpt-6-luna')<>.15 then raise exception 'Screening ledger'; end if;
+  if public.monitor_reserve_api('hourly_analysis','gpt-6.2-sol',.2) is null then raise exception 'Final assessment declined'; end if;
+  if public.monitor_reserve_api('hourly_screen','gpt-6-luna',.01) is not null then raise exception 'Screening after final call'; end if;
+  if public.monitor_reserve_api('hourly_analysis','gpt-6.2-sol',.01) is not null then raise exception 'Duplicate final call'; end if;
+end $$;
+select 'PASS bounded overflow stage and one Sol assessment' as result;

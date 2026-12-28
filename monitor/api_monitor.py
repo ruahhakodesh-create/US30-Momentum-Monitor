@@ -70,7 +70,7 @@ def protected_budget(model,reserve,priority):
     return max(0.0, reserve-(.10 if model==LUNA else 0.0))
 
 def budget_error(exc):
-    return isinstance(exc,RuntimeError) and str(exc).startswith(("API budget exhausted","API budget reserved","API stage budget exhausted"))
+    return isinstance(exc,RuntimeError) and str(exc).startswith(("API budget exhausted","API budget reserved","API stage budget exhausted","API request exceeds per-call budget"))
 
 def stage_remaining(db,stage,model=LUNA):
     # The DB enforces both global caps and the independent stage allowance.
@@ -101,16 +101,14 @@ def count_analysis_input(body):
         print("TOKEN_COUNT_UNAVAILABLE",type(exc).__name__,flush=True)
     return None
 
-def api_request(db,model,stage,instructions,data,max_output,search_calls=0,response_schema=None):
-    # Also guard every paid subcall, including formatting, when a cycle crosses 21:00.
-    analysis_window.require_open(now())
+def prepare_api_request(db,model,stage,instructions,data,max_output,search_calls=0,response_schema=None):
     # Reserve conservatively before every paid call. Ambiguous failures retain reservation.
     body={"model":model,"store":False,"instructions":instructions,
           "input":"Zwróć jeden obiekt JSON zgodny z instrukcją. Poniżej dane wejściowe w formacie JSON:\n"+json.dumps(data,ensure_ascii=False,separators=(",",":")),
           "max_output_tokens":max_output,
           "reasoning":{"effort":"medium" if model==SOL else "low"},
           "text":{"format":{"type":"json_object"}}}
-    uncached=stage=="hourly_analysis" and not search_calls
+    uncached=stage in ("hourly_analysis","hourly_screen") and not search_calls
     if uncached:
         # Hourly packets change; explicit mode without breakpoints disables paid cache writes.
         body["prompt_cache_options"]={"mode":"explicit"}
@@ -133,7 +131,7 @@ def api_request(db,model,stage,instructions,data,max_output,search_calls=0,respo
     count_method="byte_bound"
     # Small triage retries also need exact counting: the shared verified
     # context can dominate the byte estimate even for a single headline.
-    if not search_calls and ((model==SOL and stage in ("analysis","hourly_analysis")) or (model==LUNA and stage in ("triage","analysis_incremental","verify_exa","hourly_analysis"))):
+    if not search_calls and ((model==SOL and stage in ("analysis","hourly_analysis")) or (model==LUNA and stage in ("triage","analysis_incremental","verify_exa","hourly_analysis","hourly_screen"))):
         # The deployed count endpoint requires typed input messages rather
         # than the string shorthand. Use identical input in both requests.
         body["input"]=[{"type":"message","role":"user","content":[{"type":"input_text","text":body["input"]}]}]
@@ -157,8 +155,15 @@ def api_request(db,model,stage,instructions,data,max_output,search_calls=0,respo
         # Preserve joint reservation until the first search settles.
         format_input=input_bound-search_calls*25000+8*max_output+12000
         reserve=round(reserve+api_billing.reserve(LUNA,format_input,max(5000,max_output)),5)
-    if stage in ("analysis","analysis_incremental"):
+    if stage in ("analysis","analysis_incremental","hourly_analysis","hourly_screen"):
         print("ANALYSIS_BUDGET",count_method,"input_tokens",input_bound,"reserve_usd",reserve,flush=True)
+    return body,uncached,input_bound,count_method,reserve
+
+
+def api_request(db,model,stage,instructions,data,max_output,search_calls=0,response_schema=None,prepared=None):
+    # Guard before any paid subcall and recheck after preflight/reservation.
+    analysis_window.require_open(now())
+    body,uncached,input_bound,count_method,reserve=prepared if prepared is not None else prepare_api_request(db,model,stage,instructions,data,max_output,search_calls,response_schema)
     if reserve>1:raise RuntimeError("API request exceeds per-call budget")
     protected=protected_budget(model,MACRO_RESERVE,MACRO_PRIORITY)
     if protected and float(db.rpc("monitor_api_remaining")) < protected+reserve:

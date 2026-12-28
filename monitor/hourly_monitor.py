@@ -264,6 +264,40 @@ Jeżeli paczka zawiera previous_complete_analysis, jest to poprzednia pełna oce
 5. market_reaction zawiera rzeczywiste zmiany kontraktu YM z zakończonych obserwacji w ostatniej godzinie i (jeśli dostępne) od poprzedniej analizy, nie prognozę. Zestaw je z wypadkową obu horyzontów i poprzednią oceną. Jeśli rynek reaguje przeciwnie, przeanalizuj na podstawie CAŁEJ paczki informacje przeciwne, zaskoczenie względem oczekiwań, wcześniejszą znajomość faktu i możliwe zdyskontowanie. Nie utrzymuj etykiety aktywnego impulsu tylko dlatego, że wiadomość ma teoretyczny wpływ; jeżeli brak dowodu, że nadal działa, wyraźnie zaznacz brak potwierdzenia. Nie zmieniaj kierunku wyłącznie na podstawie ceny, nie przypisuj ruchowi przyczyny bez źródła, nie dopowiadaj przyczyn. Gdy obserwacja jest niedostępna, zaznacz to. W headline/reason rozróżnij presję informacyjną, zaobserwowaną reakcję i wynik, w tym konkretnie przyczynę rozbieżności, jeśli źródła ją uzasadniają.
 6. Podaj zwięzły wniosek dla indeksu: najważniejsze przesłanki, relację siły obu horyzontów, wypadkowy kierunek informacyjny i odrębnie wiarygodność wobec reakcji ceny oraz warunki zmiany. Nie zastępuj kierunku łącznego kierunkiem samego d ani ceną. Nie wymuszaj UP/DOWN; NEUTRAL przy rzeczywiście zrównoważonych informacjach, NO_DATA przy braku możliwości rozstrzygnięcia. Wyraźnie odróżniaj brak nowego impulsu od braku informacji. Trzy krótkie powody dla każdej spółki: fr (do 100 znaków), dr (do 180 znaków), cr (do 100 znaków). Nie powtarzaj streszczeń. Zwięzłe podsumowania po polsku. Zwróć dokładnie 30 wierszy i wyłącznie JSON."""
 
+OVERFLOW_NOTE="""Paczka po wstępnej selekcji: wszystkie zebrane wiersze z tej paczki
+zostały przeczytane przez model selekcyjny; wyłącznie jednoznacznie nieistotne
+wykluczono. Nie traktuj tego jako dowodu kierunku. Właściwa ocena znaczenia,
+wiarygodności i obu horyzontów należy do Ciebie. Jeśli overflow_extract=true,
+text zawiera sprawdzone dosłowne fragmenty oryginału, nie streszczenie.
+Nagłówki H nadal nie są potwierdzonymi faktami."""
+
+def plan_analysis(db,packet,docs,heads,fund,previous,output_limit):
+    from . import overflow
+    available=m.stage_remaining(db,STAGE,MODEL)
+    if available<=0:raise RuntimeError("API budget exhausted (hourly analysis)")
+    form=schema(fund["roster"],docs,heads)
+    prepared=m.prepare_api_request(db,MODEL,STAGE,PROMPT,packet,output_limit,response_schema=form)
+    if prepared[-1]<=available:return packet,docs,heads,PROMPT,form,prepared,{}
+    if available<overflow.FINAL_FLOOR:raise RuntimeError("API budget exhausted (insufficient final analysis reserve)")
+    e=(previous or {}).get("evidence") or {}
+    active={x["event_key"] for x in e.get("active_events",[])}
+    blockers={k for row in e.get("assessments",[]) for k in row.get("blocking_event_keys",[])}
+    protected=[d["id"] for d in docs if d["key"] in active or any(
+        str(a.get("feed") or "").startswith(("sec_","official_","bls_","broad_fed","macro_release"))
+        for a in d.get("aliases",[]))]+[x["id"] for x in heads if m.digest(x) in blockers]
+    selected,selected_heads,extracts,stats=overflow.screen(db,docs,heads,fund["roster"],packet["session_start"],protected)
+    form=schema(fund["roster"],selected,selected_heads)
+    prompt=PROMPT+"\n"+OVERFLOW_NOTE
+    # Prefer full retained texts, only fall back to source excerpts when the
+    # exact cost of the full retained packet cannot be reserved.
+    for mode, material in (("SCREENED_FULL",selected),("SCREENED_EXTRACTS",extracts)):
+        candidate={**packet,"documents":pack_news(material),"headline_only":pack_news(selected_heads),
+                   "overflow_screen":stats}
+        prepared=m.prepare_api_request(db,MODEL,STAGE,prompt,candidate,output_limit,response_schema=form)
+        if prepared[-1]<=m.stage_remaining(db,STAGE,MODEL):
+            return candidate,selected,selected_heads,prompt,form,prepared,{**stats,"overflow_mode":mode}
+    raise RuntimeError("API budget exhausted (screened packet still exceeds safe reserve)")
+
 def signed(value):
     if type(value) is not int or value not in range(-3,4):return "UNKNOWN",None
     return ("UP" if value>0 else "DOWN" if value<0 else "NEUTRAL"),abs(value)
@@ -395,7 +429,12 @@ def run(db,runid,mode):
                           packet_documents=sum(d.get("source_kind") in ("ORIGINAL_TEXT","SOURCE_EXTRACT") for d in actual_docs),
                           packet_reports=sum(d.get("source_kind")=="PUBLISHER_HEADLINE" for d in actual_docs),packet_headlines=len(actual_heads))
             output_limit=INCREMENTAL_MAX_OUTPUT if "previous_complete_analysis" in packet else MAX_OUTPUT
-            result,_=m.api_request(db,MODEL,STAGE,PROMPT,packet,output_limit,response_schema=schema(fund["roster"],actual_docs,actual_heads))
+            packet,actual_docs,actual_heads,prompt,form,prepared,screen_stats=plan_analysis(db,packet,actual_docs,actual_heads,fund,previous,output_limit)
+            report.update(screen_stats,packet_sent_bytes=len(json.dumps(packet,ensure_ascii=False,separators=(",",":")).encode()),
+                          packet_documents=sum(d.get("source_kind") in ("ORIGINAL_TEXT","SOURCE_EXTRACT") for d in actual_docs),
+                          packet_reports=sum(d.get("source_kind")=="PUBLISHER_HEADLINE" for d in actual_docs),packet_headlines=len(actual_heads),
+                          reserved_analysis=prepared[-1])
+            result,_=m.api_request(db,MODEL,STAGE,prompt,packet,output_limit,response_schema=form,prepared=prepared)
             if packet["companies"].get("unchanged"):
                 for a in previous["evidence"]["assessments"]:
                     old=a["fundamental"];impact=a["fundamental_impact"]
