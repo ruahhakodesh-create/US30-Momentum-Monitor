@@ -193,22 +193,70 @@ def observed_change(rows, start, at, symbol):
             "pct":round(100*points/data[baseline],6)}
 
 
-def market_context(db,at,previous_at=None):
+def same_day_anchor(value,at):
+    from .analysis_window import WARSAW
+    x=dt(value);at=dt(at)
+    if x and at and x<=at and x.astimezone(WARSAW).date()==at.astimezone(WARSAW).date():
+        return x
+    return None
+
+def information_direction(signal):
+    if not signal:return None
+    e=signal.get("evidence") or {}
+    if signal.get("direction") in SIGNS:return signal["direction"]
+    layer="combined" if e.get("scoring_method")==scoring.METHOD else "daily"
+    net=(e.get("weighted_impact") or {}).get(layer,{}).get("net")
+    if net is None:
+        try:net=scores(e["assessments"],e["index_weights"])[layer]["net"]
+        except (KeyError,ValueError,TypeError):return None
+    return "UP" if net>1e-9 else "DOWN" if net<-1e-9 else None
+
+def bias_anchor(signal,old,at):
+    """Same Warsaw day, same information sign; never reset on a new report ID."""
+    direction=information_direction(signal)
+    if direction not in SIGNS:return None
+    if old.get("information_direction")==direction:
+        anchor=same_day_anchor(old.get("bias_since"),at)
+        if anchor:
+            # Only a genuinely new, source-backed material surprise can
+            # start a new reaction window within the same sign. A repeated
+            # headline/report or re-evaluation of existing facts cannot.
+            e=(signal or {}).get("evidence") or {}
+            prior=same_day_anchor(old.get("assessed_at"),at)
+            if (e.get("signal_policy")=="documented_active_v1" and e.get("signal_basis")=="ACTIVE" and
+                    signal.get("id")!=old.get("analysis_id") and prior):
+                keys=set(e.get("signal_event_keys") or [])-set(old.get("signal_event_keys") or [])
+                surprise={a.get("impulse_event_key") for a in e.get("assessments",[])
+                          if a.get("daily")==direction and a.get("activity")=="NEW_SURPRISE"}
+                arrivals=[dt(x.get("fact_time")) for x in e.get("active_events",[])
+                          if x.get("event_key") in keys & surprise and
+                          x.get("fact_time_precision") in ("TIMESTAMP","SEC_ACCEPTED_AT")]
+                fresh=[t for t in arrivals if t and prior<t<=at and same_day_anchor(t,at)]
+                if fresh:return min(fresh)
+            return anchor
+    return same_day_anchor((signal or {}).get("asof"),at)
+
+def market_context(db,at,previous_at=None,bias_since=None):
     """Small price-only observation packet from the existing free quote store."""
     at=dt(at);previous=dt(previous_at)
     if not at:return {"last_hour":{"status":"UNAVAILABLE_WINDOW"}}
     start=at-timedelta(hours=1)
     # A previous assessment on the same Warsaw day is a comparison anchor,
     # not a new forecast horizon. Do not compare yesterday as today's impulse.
-    from .analysis_window import WARSAW
-    previous=previous if previous and previous<at and previous.astimezone(WARSAW).date()==at.astimezone(WARSAW).date() else None
+    from .analysis_window import WARSAW,START_HOUR
+    previous=same_day_anchor(previous,at)
+    anchor=same_day_anchor(bias_since,at)
+    local=at.astimezone(WARSAW)
+    session=local.replace(hour=START_HOUR,minute=0,second=0,microsecond=0).astimezone(timezone.utc)
+    windows={"last_hour":start}
+    if previous and previous<at:windows["since_previous_analysis"]=previous
+    if anchor and anchor<at:windows["since_bias"]=anchor
+    if session<at:windows["session_to_now"]=session
     symbol=lead_contracts(at)["YM=F"]
     try:
         rows=db.get("api_price_bars",{"select":"symbol,bar_end,price","symbol":"eq."+symbol,
-             "bar_end":"gte."+(min(start,previous or start)-timedelta(minutes=5)).isoformat(),
+             "bar_end":"gte."+(min(windows.values())-timedelta(minutes=5)).isoformat(),
              "order":"bar_end.asc","limit":"1000"})
-        windows={"last_hour":start}
-        if previous:windows["since_previous_analysis"]=previous
         out={k:observed_change(rows,t,at,symbol) for k,t in windows.items()}
         if any(v["status"]!="OK" for v in out.values()):
             # A fallback quote is an observation, not a five-minute bar.
@@ -233,24 +281,37 @@ def market_context(db,at,previous_at=None):
                         obs=observed_change(series,t,at,symbol)
                         if obs["status"]=="OK":usable.append({**obs,"source":provider,"observation_kind":"POINT_QUOTES"})
                     if usable:out[k]=max(usable,key=lambda x:dt(x["to"]))
+        if anchor:out["bias_anchor"]=anchor.isoformat()
         return out
     except Exception:
         return {"last_hour":{"status":"PRICE_READ_ERROR"}}
 
 
 def compare_market(observations,direction):
-    """A descriptive comparison; price alone never creates/reverses a signal."""
-    change=next((v for k in ("last_hour","since_previous_analysis")
-                 if (v:=observations.get(k,{})).get("status")=="OK"),None)
-    if direction not in SIGNS:return {"status":"NO_INFORMATION_BIAS","observation":change}
-    if not change:return {"status":"UNAVAILABLE","direction":direction}
-    signed=SIGNS[direction]*change["pct"]
-    return {"status":"OPPOSITE" if signed<0 else "ALIGNED" if signed>0 else "FLAT",
-            "direction":direction,"observation":change,
-            "material_opposition":signed<=-MATERIAL_MOVE_PCT}
+    """Compare the full persistence window and recent response, not a forecast.
+
+    A short aligned move cannot clear a contrary cumulative response.
+    Today's overall move is descriptive (not evidence for a new catalyst).
+    """
+    valid={k:observations[k] for k in ("since_bias","last_hour","since_previous_analysis")
+           if observations.get(k,{}).get("status")=="OK"}
+    if direction not in SIGNS:return {"status":"NO_INFORMATION_BIAS","observation":next(iter(valid.values()),None)}
+    if not valid:return {"status":"UNAVAILABLE","direction":direction}
+    def signed(k):return SIGNS[direction]*valid[k]["pct"]
+    opposite=[k for k in valid if signed(k)<0]
+    key=opposite[0] if opposite else next(iter(valid))
+    status="OPPOSITE" if opposite else "ALIGNED" if any(signed(k)>0 for k in valid) else "FLAT"
+    if "since_bias" in valid and signed("since_bias")>0 and opposite:
+        # A recent move conflicts with a still-aligned cumulative response:
+        # warn but do not claim a reversal from a single short price window.
+        status="MIXED"
+    change=valid[key]
+    return {"status":status,"direction":direction,"observation":change,"window":key,
+            "material_opposition":status=="OPPOSITE" and any(signed(k)<=-MATERIAL_MOVE_PCT for k in opposite),
+            "cumulative_opposition":"since_bias" in opposite}
 
 
-def reaction_state(db,signal,at=None,market=None):
+def reaction_state(db,signal,at=None,market=None,old=None):
     at=at or now()
     e=(signal or {}).get("evidence") or {}
     base={"analysis_id":(signal or {}).get("id"),"at":at.isoformat(),"status":"AWAITING_WEIGHTED_ANALYSIS",
@@ -267,12 +328,41 @@ def reaction_state(db,signal,at=None,market=None):
     daily=raw["daily"]["net"]
     net=raw["combined"]["net"] if revised else daily
     direction=confirmed if confirmed in SIGNS else "UP" if net>1e-9 else "DOWN" if net<-1e-9 else None
-    observations=market if market is not None else market_context(db,at)
-    comparison=compare_market(observations,direction)
+    old=old or {}
+    anchor=bias_anchor(signal,old,at)
+    observations=market if market is not None else market_context(db,at,bias_since=anchor)
+    active_policy=e.get("signal_policy")=="documented_active_v1"
+    if active_policy:
+        # The packet supplied to the model described the previous bias.
+        # For a changed sign, do not treat pre-assessment price moves as a
+        # response to the new information. A fresh event may still be checked below.
+        supplied=dt(observations.get("bias_anchor"))
+        if market is not None and anchor and supplied!=anchor:
+            observations=market_context(db,at,bias_since=anchor)
+        relevant=dict(observations)
+        if anchor and at-anchor<timedelta(hours=1):
+            # The recent and previous-assessment windows may precede the
+            # new bias; only completed observations after its own anchor count.
+            relevant.pop("last_hour",None)
+            relevant.pop("since_previous_analysis",None)
+        comparison=compare_market(relevant,direction)
+        # When the cumulative quote is missing, a one-hour correction
+        # cannot establish that the previously observed contradiction ended.
+        if (anchor and old.get("information_direction")==direction and
+                same_day_anchor(old.get("bias_since"),at)==anchor and
+                (old.get("market_comparison") or {}).get("status")=="OPPOSITE" and
+                relevant.get("since_bias",{}).get("status")!="OK" and
+                comparison.get("status")!="OPPOSITE"):
+            comparison={**(old.get("market_comparison") or {}),"status":"OPPOSITE",
+                        "carried_opposition":True}
+    else:comparison=compare_market(observations,direction)
+    base.update(bias_since=anchor.isoformat() if anchor else None,
+                assessed_at=signal.get("asof"),signal_event_keys=e.get("signal_event_keys") or [])
     base.update(market_observations=observations,market_comparison=comparison,
                 information_direction=direction)
     def finish(state):
-        if comparison.get("material_opposition"):
+        if comparison.get("status")=="MIXED" and state.get("risk")=="LOW":state["risk"]="ELEVATED"
+        if comparison.get("material_opposition") or (active_policy and comparison.get("status")=="OPPOSITE"):
             state.update(effective_direction="NO_DATA",strength="UNKNOWN",risk="HIGH")
         return state
     if direction not in SIGNS:return {**base,"status":"NO_DIRECTION"}
@@ -306,10 +396,10 @@ def reaction_state(db,signal,at=None,market=None):
 
 def refresh(db,signal,at=None,market=None):
     """Persist only bounded transition history; keep Sol evidence immutable."""
-    at=at or now();state=reaction_state(db,signal,at,market=market)
-    previous=sources.state(db,CONTROL)
-    history=[x for x in previous.get("history",[]) if dt(x.get("asof")) and dt(x["asof"])>=at-timedelta(days=3)]
+    at=at or now();previous=sources.state(db,CONTROL)
     old=previous.get("current") or {}
+    state=reaction_state(db,signal,at,market=market,old=old)
+    history=[x for x in previous.get("history",[]) if dt(x.get("asof")) and dt(x["asof"])>=at-timedelta(days=3)]
     # Do not re-enable a suspended direction on price alone. A new
     # independently justified information analysis can restore it.
     if signal and old.get("analysis_id")==signal["id"] and old.get("effective_direction")=="NO_DATA" and signal["direction"] in SIGNS:
