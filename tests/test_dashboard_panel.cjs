@@ -105,8 +105,8 @@ assert.equal(v.direction,'WSTRZYMANY');
 v=ctx.view({...opposed,impulse:{...opposed.impulse,effectiveDirection:'DOWN'},directionalContext:{...opposed.directionalContext,confirmed_direction:'DOWN',combined_direction:'DOWN'}});
 assert.equal(v.direction,'RYNEK PRZECIWNY');
 
-// A signed weighted balance is not the active signal, and old results
-// must not appear as if produced by the new methodology.
+// The combined information direction is independent of the active impulse
+// and price reaction. Historical methods and stale/error cases stay gated.
 const revised={...weak,directionalContext:{...weak.directionalContext,scoring_method:'strength_cross_v2',state:'BACKGROUND_WEAKENED',bias:'UP',
   combined_direction:'UP',combined_known_direction:'UP',confirmed_direction:'UP',daily_direction:'DOWN',fundamental_direction:'UP',
   scores:{fundamental:{net:.3},daily:{net:-.1},combined:{net:.2,unknown_bound:0}}},
@@ -117,15 +117,36 @@ assert.equal(v.direction,'OCZEKIWANIE NA NOWĄ OCENĘ');assert.equal(v.direction
 assert.match(v.hint,/\+20,00 pkt/);assert.match(v.fundNote,/\+30,00 pkt/);
 const current={...revised,directionalContext:{...revised.directionalContext,signal_policy:'documented_active_v1',signal_basis:'ACTIVE'}};
 v=ctx.view(current);
-assert.equal(v.direction,'RYNEK PRZECIWNY');assert.equal(v.directionTone,'gray');assert.equal(v.confirmationValue,'RYNEK NIE POTWIERDZA');
-assert.match(v.hint,/Od początku tej przewagi/);
+assert.equal(v.direction,'WZROSTOWY');assert.equal(v.directionTone,'green');assert.equal(v.confirmationValue,'UDOKUMENTOWANY');
+assert.equal(v.impulseValue,'PRZECIWNA');assert.equal(v.impulseTone,'red');assert.match(v.impulseNote,/Od początku tej przewagi/);
+assert.equal(v.verdict,'Osłabienie kierunku');
 v=ctx.view({...current,run:{...current.run,status:'BUDGET_LIMIT'}});
-assert.equal(v.direction,'WSTRZYMANY');
+assert.equal(v.direction,'WSTRZYMANY');assert.equal(v.directionTone,'gray');assert.equal(v.impulseValue,'WSTRZYMANA');
 const pressure={...current,directionalContext:{...current.directionalContext,signal_basis:'PRESSURE_ONLY',confirmed_direction:'NEUTRAL'}};
 v=ctx.view({...pressure,impulse:{effectiveDirection:'NEUTRAL',marketComparison:{status:'ALIGNED',direction:'UP',observation:observed}}});
-assert.equal(v.direction,'BRAK SYGNAŁU');assert.equal(v.directionTone,'gray');assert.match(v.hint,/Brak materialnej aktywnej przewagi/);
+assert.equal(v.direction,'WZROSTOWY');assert.equal(v.directionTone,'green');assert.equal(v.confirmationValue,'BRAK MATERIALNEJ PRZEWAGI');assert.equal(v.impulseValue,'ZGODNA');assert.equal(v.impulseTone,'green');
 v=ctx.view({...current,impulse:{effectiveDirection:'UP',marketComparison:{status:'ALIGNED',direction:'UP',observation:observed}}});
-assert.equal(v.direction,'WZROSTOWY');assert.equal(v.confirmationValue,'REAKCJA ZGODNA');
+assert.equal(v.direction,'WZROSTOWY');assert.equal(v.confirmationValue,'UDOKUMENTOWANY');assert.equal(v.impulseValue,'ZGODNA');
 v=ctx.view({...current,impulse:{effectiveDirection:'UP',marketComparison:{status:'MIXED',direction:'UP',observation:observed}}});
-assert.equal(v.confirmationValue,'REAKCJA MIESZANA');
-console.log('PASS weighted pressure separate from active signal, cumulative disagreement, legacy and unavailable states');
+assert.equal(v.impulseValue,'MIESZANA');
+v=ctx.view({...pressure,impulse:null});assert.equal(v.direction,'WZROSTOWY');assert.equal(v.impulseValue,'NIEDOSTĘPNA');
+v=ctx.view({...pressure,impulse:{marketComparison:{status:'ALIGNED',direction:'DOWN',observation:observed}}});assert.equal(v.direction,'WZROSTOWY');assert.equal(v.impulseValue,'NIEDOSTĘPNA');
+// Exact reported 29 Dec 13:03 balance and a mixed YM response.
+const reported={...pressure,directionalContext:{...pressure.directionalContext,state:'BACKGROUND_INTACT',daily_mix:'MIXED',daily_direction:'NO_DATA',risk:'ELEVATED',scores:{fundamental:{net:.1654},daily:{net:.0139},combined:{net:.1939,unknown_bound:.0439}},unknown_weight:.0439},
+ run:{...pressure.run,at:'2026-12-29T12:03:21Z'},serverTime:'2026-12-29T12:08:00Z',
+ impulse:{effectiveDirection:'NEUTRAL',risk:'HIGH',marketComparison:{status:'MIXED',direction:'UP',window:'last_hour',observation:{...observed,pct:-.01}}}};
+v=ctx.view(reported);ctx.render(reported);
+assert.equal(v.direction,'WZROSTOWY');assert.equal(v.directionTone,'green');assert.match(v.hint,/\+19,39 pkt/);assert.equal(v.impulseValue,'MIESZANA');assert.equal(v.risk,'PODWYŻSZONE');assert.equal(elements.get('confirmationLabel').textContent,'Aktywny impuls:');
+assert.equal(elements.get('directionText').textContent,'WZROSTOWY');
+const down={...reported,directionalContext:{...reported.directionalContext,bias:'DOWN',combined_direction:'DOWN',combined_known_direction:'DOWN',state:'OPPOSITE_EVIDENCE',scores:{combined:{net:-.1939,unknown_bound:.0439}}},impulse:{marketComparison:{status:'OPPOSITE',direction:'DOWN',observation:observed}}};
+v=ctx.view(down);assert.equal(v.direction,'SPADKOWY');assert.equal(v.directionTone,'red');assert.equal(v.impulseValue,'PRZECIWNA');assert.equal(v.verdict,'Zmiana kierunku informacyjnego');
+const unresolved={...reported,directionalContext:{...reported.directionalContext,bias:'NO_DATA',combined_direction:'NO_DATA',state:'BACKGROUND_UNCERTAIN',scores:{combined:{net:.03,unknown_bound:.1}}}};
+v=ctx.view(unresolved);assert.equal(v.direction,'NIEUSTALONY');assert.equal(v.directionTone,'gray');assert.equal(v.impulseValue,'BRAK KIERUNKU DO PORÓWNANIA');
+const neutral={...reported,directionalContext:{...reported.directionalContext,bias:'NEUTRAL',combined_direction:'NEUTRAL',combined_known_direction:'NEUTRAL',state:'NO_RELIABLE_BACKGROUND',scores:{combined:{net:0,unknown_bound:0}}}};
+v=ctx.view(neutral);assert.equal(v.direction,'NEUTRALNY');assert.equal(v.directionTone,'gray');
+v=ctx.view({...reported,run:{...reported.run,status:'ERROR'}});assert.equal(v.direction,'WSTRZYMANY');
+v=ctx.view({...reported,run:{...reported.run,at:'2026-12-29T08:03:00Z'}});assert.equal(v.direction,'WSTRZYMANY');
+v=ctx.view({...reported,run:{...reported.run,analysis:'NO_SOURCE_DATA'}});assert.equal(v.direction,'NIEUSTALONY');
+const transitioned={...reported,signals:[{id:'a',direction:'NEUTRAL',headline:'Informacje'},{id:'r',isReaction:true,direction:'NO_DATA',headline:'Sygnał wstrzymany'}]};
+v=ctx.view(transitioned);assert.equal(v.latest.headline,'Informacje');assert.equal(v.direction,'WZROSTOWY');
+console.log('PASS combined information direction, neutral vs unresolved, independent active impulse and price, reported 13:03 case, monitoring safeguards');

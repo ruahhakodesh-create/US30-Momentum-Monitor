@@ -44,6 +44,8 @@ class HourlyTests(unittest.TestCase):
         out,w,impact,events,missing=h.normalize(self.result,self.fund,self.docs,[],self.policy)
         self.assertEqual(out["direction"],"NEUTRAL")
         self.assertEqual(out["known_direction"],"UP")
+        self.assertIn("Kierunek informacyjny: wzrostowy",out["headline"])
+        self.assertIn("brak materialnej aktywnej przewagi",out["headline"])
         self.assertEqual(impact["daily"]["net"],0)
         self.assertGreater(impact["combined"]["net"],0)
     def test_background_can_dominate_an_opposite_daily_impulse(self):
