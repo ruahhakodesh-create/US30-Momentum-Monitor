@@ -117,6 +117,11 @@ def run_daily(db):
     from .sources import fmp_daily, FMP_FIELDS
     supplements=fmp_daily(db,tickers)
     for r in rows:r["fmp"]=supplements[r["ticker"]]
+    # Do not publish a new date for a completely failed data acquisition.
+    # Partial stock-level gaps remain explicit for the 30-stock assessment.
+    if not any(any(r.get(k) for k in ("eps_trend","earnings_estimate","revenue_estimate","recommendations","earnings_history"))
+               or any((r.get("fmp") or {}).get("data",{}).values()) for r in rows):
+        raise RuntimeError("Daily collection returned no usable fundamental data")
     fmp_coverage={k:sum(r["fmp"]["status"].get(k)=="OK" for r in rows) for k in FMP_FIELDS}
     fmp_status={k:dict(__import__("collections").Counter(r["fmp"]["status"].get(k,"MISSING") for r in rows)) for k in FMP_FIELDS}
     prices=[r.get("weight_price") for r in rows]
@@ -130,3 +135,47 @@ def run_daily(db):
     db.upsert("daily_context",[{"day":day,"captured_at":at,"payload":ctx}])
     counts={k:sum(k in r and k not in r["errors"] for r in rows) for k in list(METHODS)+["sec_evidence","info"]}
     return {"tickers":len(rows),"coverage":counts,"fmp_coverage":fmp_coverage,"fmp_status":fmp_status,"weights_complete":valid,"roster_status":meta["status"],"events":events,"event_sources":event_status}
+
+# A daily input is a prerequisite, not a separately guaranteed external task.
+# Market and daily dispatches share the collector concurrency group.
+DAILY_KEY="hourly_daily"
+DAILY_ATTEMPT="hourly_daily_attempt"
+
+def current_snapshot(db,at):
+    """Check actual persisted data; a dispatch marker alone proves nothing."""
+    day=at.astimezone(NY).date().isoformat()
+    ctx=next(iter(db.get("daily_context",{"select":"day,payload","order":"day.desc","limit":"1"})),{})
+    roster=(ctx.get("payload") or {}).get("roster") or []
+    if ctx.get("day")!=day or len(roster)!=30 or len(set(roster))!=30:
+        return False
+    rows=db.get("fundamental_daily",{"day":"eq."+day,"select":"ticker","limit":"31"})
+    return len(rows)==30 and {r["ticker"] for r in rows}==set(roster)
+
+def ensure_daily(db,at=None):
+    """One free refresh per trading day; retry a failed refresh next hourly slot."""
+    from . import analysis_window as aw,sources
+    at=at or now()
+    if not aw.is_open(at):return {"status":"NOT_DUE"}
+    local=at.astimezone(aw.WARSAW)
+    day=local.date().isoformat()
+    slot=local.strftime("%Y-%m-%dT%H")
+    if current_snapshot(db,at):
+        return {"status":"ALREADY_REFRESHED","day":day}
+    if sources.state(db,DAILY_ATTEMPT).get("slot")==slot:
+        return {"status":"RETRY_NEXT_HOUR","day":day}
+    sources.put(db,DAILY_ATTEMPT,{"slot":slot,"status":"STARTED","at":stamp()})
+    try:
+        summary=run_daily(db)
+        if not current_snapshot(db,at):
+            raise RuntimeError("Daily snapshot verification failed")
+        sources.put(db,DAILY_KEY,{"day":day,"at":stamp()})
+        sources.put(db,DAILY_ATTEMPT,{"slot":slot,"status":"REFRESHED","at":stamp()})
+        result={**summary,"status":"REFRESHED","day":day}
+        # Retention is housekeeping, not evidence that the refresh failed.
+        try:db.rpc("monitor_retention")
+        except Exception as exc:result["retention_error"]=type(exc).__name__
+        return result
+    except Exception as exc:
+        error=str(exc) if isinstance(exc,RuntimeError) else type(exc).__name__
+        sources.put(db,DAILY_ATTEMPT,{"slot":slot,"status":"FAILED","error":error[:180],"at":stamp()})
+        return {"status":"FAILED","day":day,"error":error[:180]}
