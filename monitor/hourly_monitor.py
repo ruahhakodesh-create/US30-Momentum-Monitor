@@ -409,10 +409,17 @@ def run(db,runid,mode):
         return "PAUSED", {"analysis":aw.HOLIDAY_REASON,"paid_searches":0}
     report={"architecture":VERSION,"scoring_method":scoring.METHOD,"paid_searches":0,"slot":slot(now())};status="OK";fund=None
     try:
-        # All original sources and all weights are collected by Python.
+        # Do not rely on a separately dispatched daily job. Refresh actual
+        # fundamental inputs on the first hourly run, before paid inference.
+        from .daily import ensure_daily
+        daily=ensure_daily(db,now())
+        report["daily_refresh"]={k:daily.get(k) for k in ("status","day","error","coverage","retention_error") if k in daily}
         if morning_weights.due(now()):report["morning_weights"]=morning_weights.refresh(db)
         fund=m.get_fundamentals(db,complete=True)
-        if not fund or (now().astimezone(NY).date()-datetime.fromisoformat(fund["day"]).date()).days>5:raise RuntimeError("Missing complete current 30-stock fundamental data")
+        if fund:report["fundamental_date"]=fund["day"]
+        if not fund:raise RuntimeError("No complete 30-stock fundamental/weight snapshot after refresh")
+        if (now().astimezone(NY).date()-datetime.fromisoformat(fund["day"]).date()).days>5:
+            raise RuntimeError("Fundamental snapshot stale ("+fund["day"]+"); daily refresh "+daily["status"])
         report.update(weight_date=fund["weight_date"],weight_source=fund.get("weight_source"))
         metrics={};market=m.collect_market(db);health={**m.collect_company_news(db,fund,metrics),**m.collect_sec_news(db,fund,metrics)}
         independent=sources.collect_primary(db,fund["roster"]);independent.update(sources.collect_yahoo(db,fund["roster"],mode))
