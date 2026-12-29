@@ -276,3 +276,44 @@ jobs:
               assert q["quote_kind"]=="POINT" and q["age_min"]<=25
               assert all(x.args[0]=="api_price_bars" for x in db.upsert.call_args_list)
           PYCODE
+
+  daily_prerequisite_recovery:
+    # Release-scoped only. This runs the normal daily collector, never an AI
+    # or paid search call; the shared lock prevents duplicate data collection.
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.head_commit.message == 'Restore daily prerequisite and verify real data'
+    needs: test
+    concurrency:
+      group: us30-collector
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Recover actual fundamental snapshot (no AI)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          FMP_API_KEY: ${{ secrets.FMP_API_KEY }}
+        run: |
+          python - <<'PY'
+          from monitor.common import DB, now, NY
+          from monitor import daily, morning_weights, analysis_window as aw
+          from monitor.api_monitor import get_fundamentals
+          db=DB();at=now()
+          if not aw.is_open(at):
+              print("OUTSIDE_WINDOW: next hourly run will refresh prerequisites");raise SystemExit(0)
+          result=daily.ensure_daily(db,at)
+          print("LIVE_DAILY_REFRESH",result.get("status"),result.get("day"),result.get("coverage"),flush=True)
+          assert result["status"] in ("REFRESHED","ALREADY_REFRESHED"),result.get("error",result["status"])
+          if morning_weights.due(now()):print("LIVE_WEIGHT_REFRESH",morning_weights.refresh(db),flush=True)
+          fund=get_fundamentals(db,complete=True)
+          assert fund and fund["day"]==now().astimezone(NY).date().isoformat() and len(fund["rows"])==30
+          print("LIVE_DAILY_PREREQUISITE_OK",fund["day"],len(fund["rows"]),fund["weight_date"],flush=True)
+          PY
