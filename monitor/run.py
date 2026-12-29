@@ -21,13 +21,13 @@ def main():
             summary["morning_weights"]=morning_weights.refresh(db)
             status="OK" if summary["morning_weights"].get("status") in ("OK","ALREADY_REFRESHED","ALREADY_ATTEMPTED") else "PARTIAL"
         elif a.mode in ("daily","all"):
-            from .daily import run_daily
-            day=now().astimezone(analysis_window.WARSAW).date().isoformat()
-            if analysis_window.is_trading_day(now().astimezone(analysis_window.WARSAW).date()) and (h.m.control(db,"hourly_daily") or {}).get("day")!=day:
-                summary["daily"]=run_daily(db);db.rpc("monitor_retention")
-                h.m.set_control(db,"hourly_daily",{"day":day,"at":stamp()})
+            from .daily import ensure_daily
+            daily=ensure_daily(db,now())
+            if daily["status"] in ("REFRESHED","FAILED"):
+                summary["daily"]=daily
             if a.mode=="daily":
                 if not summary:return
+                if daily["status"]=="FAILED":status="FAILED"
             elif not h.claim(db):
                 if not summary:return
             else:
