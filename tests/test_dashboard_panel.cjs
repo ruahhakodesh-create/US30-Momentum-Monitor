@@ -55,6 +55,12 @@ v=ctx.view({...data,directionalContext:{...data.directionalContext,confirmed_dir
 assert.equal(v.direction,'WSTRZYMANY');assert.equal(v.directionTone,'gray');
 v=ctx.view({...data,serverTime:'2026-12-26T11:00:00Z',run:{...data.run,status:'OK',at:'2026-12-26T10:59:00Z'}});
 assert.equal(v.status,'Poza godzinami analiz');assert.equal(v.direction,'WSTRZYMANY');
+for(const [date,hour,next] of [['2026-12-23','20','21'],['2026-07-22','19','20']]){
+  v=ctx.view({...data,serverTime:date+'T'+hour+':03:00Z',run:{...data.run,status:'OK',at:date+'T'+hour+':02:00Z'}});
+  assert.notEqual(v.status,'Poza godzinami analiz');
+  v=ctx.view({...data,serverTime:date+'T'+next+':00:00Z',run:{...data.run,status:'OK',at:date+'T'+hour+':59:00Z'}});
+  assert.equal(v.status,'Poza godzinami analiz');assert.equal(v.direction,'WSTRZYMANY');
+}
 v=ctx.view({...data,serverTime:'2026-12-25T11:00:00Z',marketHoliday:{day:'2026-12-25',name:'Boże Narodzenie'},run:{...data.run,status:'OK',at:'2026-12-25T10:59:00Z'}});
 assert.equal(v.status,'Przerwa świąteczna');assert.equal(v.direction,'WSTRZYMANY');assert.equal(v.statusTone,'gray');assert.match(v.notice,/Boże Narodzenie/);
 v=ctx.view({...data,directionalContext:null});
