@@ -64,6 +64,36 @@ class ContextTests(unittest.TestCase):
         out=c.evaluate(a,W,confirmed="UP",scoring_method=c.scoring.METHOD)
         self.assertAlmostEqual(out["unknown_weight"],1/3)
         self.assertEqual(out["combined_known_direction"],"UP")
+    def test_current_pressure_has_priority_for_both_directions(self):
+        for f,d in (("UP","DOWN"),("DOWN","UP")):
+            a=rows(f=f,d=d,base="VERIFIED_IMPULSE")
+            for x in a:x.update(fundamental_impact=3,daily_impact=1,combined=f,combined_impact=2)
+            out=c.evaluate(a,W,confirmed="NEUTRAL",scoring_method=c.scoring.METHOD,signal_policy=c.scoring.SESSION_POLICY)
+            self.assertEqual((out["bias"],out["session_direction"],out["combined_direction"],out["state"]),(d,d,f,"SESSION_CONTRARY_BACKGROUND"))
+    def test_current_pressure_neutral_and_unknown_are_distinct(self):
+        a=rows()
+        out=c.evaluate(a,W,scoring_method=c.scoring.METHOD,signal_policy=c.scoring.SESSION_POLICY)
+        self.assertEqual((out["bias"],out["state"]),("NEUTRAL","SESSION_NO_PRESSURE"))
+        for x in a[:5]:
+            x.update(daily="UNKNOWN",daily_impact=None,daily_basis="UNRESOLVED_FACT",combined="UNKNOWN",combined_impact=None)
+        a[5].update(daily="DOWN",daily_impact=1,daily_basis="VERIFIED_IMPULSE",combined="UP",combined_impact=1)
+        out=c.evaluate(a,W,scoring_method=c.scoring.METHOD,signal_policy=c.scoring.SESSION_POLICY)
+        self.assertEqual((out["bias"],out["session_known_direction"],out["state"]),("NO_DATA","DOWN","SESSION_UNRESOLVED"))
+        self.assertAlmostEqual(out["unknown_weight"],5/30)
+    def test_current_pressure_when_combined_unknown(self):
+        a=rows(f="UNKNOWN",d="UP",base="VERIFIED_IMPULSE")
+        for x in a:x.update(combined="UNKNOWN",combined_impact=None)
+        out=c.evaluate(a,W,scoring_method=c.scoring.METHOD,signal_policy=c.scoring.SESSION_POLICY)
+        self.assertEqual((out["bias"],out["combined_direction"],out["state"]),("UP","NO_DATA","SESSION_INDEPENDENT"))
+        self.assertEqual(out["unknown_weight"],0)
+    def test_snapshot_current_weight_refresh_validates_daily_not_background(self):
+        a=rows(f="UP",d="DOWN",base="VERIFIED_IMPULSE")
+        for x in a:x.update(fundamental_impact=3,daily_impact=1,combined="UP",combined_impact=2)
+        signal={"id":"old","asof":"2026-12-30T15:00:00+00:00","direction":"DOWN","risk":"HIGH","evidence":{"assessments":a,"index_weights":W,"scoring_method":c.scoring.METHOD,"signal_policy":c.scoring.SESSION_POLICY}}
+        weights={**W,"T00":.06,"T01":W["T01"]-(.06-W["T00"])}
+        out=c.snapshot(signal,current_weights=weights)
+        self.assertEqual((out["bias"],out["confirmed_direction"]),("DOWN","DOWN"))
+        self.assertTrue(out["weights_recomputed"])
     def test_snapshot_keeps_original_time(self):
         s={"id":"old","asof":"2026-12-21T19:04:00+00:00","direction":"NO_DATA","risk":"HIGH","evidence":{"assessments":rows(),"index_weights":W}}
         out=c.snapshot(s,{"unclassified_total":400},checked_at="2026-12-22T08:30:00+00:00")

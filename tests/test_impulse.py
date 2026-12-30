@@ -151,6 +151,23 @@ class ImpulseTests(unittest.TestCase):
         self.assertEqual(result["market_comparison"]["status"],"ALIGNED")
         self.assertEqual(result["market_comparison"]["direction"],"UP")
         self.assertEqual(result["effective_direction"],"UP")
+    def test_current_policy_compares_price_to_daily_pressure_not_combined(self):
+        aa=[{**a,"daily":"DOWN","daily_impact":1,"event_keys":["e"],"impulse_event_key":"e","combined":"UP","combined_impact":2} for a in self.aa]
+        sig={**self.signal(),"direction":"NEUTRAL","asof":self.t.isoformat(),"evidence":{**self.signal()["evidence"],"assessments":aa,"scoring_method":p.scoring.METHOD,"signal_policy":p.scoring.SESSION_POLICY}}
+        old={"information_direction":"DOWN","bias_since":self.t.isoformat(),"signal_policy":p.scoring.SESSION_POLICY}
+        market={"bias_anchor":self.t.isoformat(),"since_bias":{"status":"OK","pct":-.12},"last_hour":{"status":"OK","pct":-.02}}
+        with patch.object(p,"load_reaction",return_value={"status":"NO_CLEAR_REACTION"}):
+            result=p.reaction_state(Mock(),sig,self.at+timedelta(hours=1),market,old)
+        self.assertEqual(result["market_comparison"]["status"],"ALIGNED")
+        self.assertEqual(result["market_comparison"]["direction"],"DOWN")
+        self.assertEqual(result["information_direction"],"DOWN")
+        self.assertEqual(result["raw_scores"],result["adjusted_scores"])
+        self.assertEqual(p.bias_anchor(sig,old,self.at),self.t)
+        self.assertEqual(p.information_direction({**sig,"evidence":{**sig["evidence"],"weighted_impact":{"daily":{"net":-.01,"unknown_bound":.05}}}}),None)
+    def test_current_policy_does_not_reuse_old_combined_anchor(self):
+        sig={**self.signal(),"asof":self.at.isoformat(),"evidence":{**self.signal()["evidence"],"signal_policy":p.scoring.SESSION_POLICY}}
+        old={"information_direction":"UP","bias_since":self.t.isoformat(),"signal_policy":"documented_active_v1"}
+        self.assertEqual(p.bias_anchor(sig,old,self.at),self.at)
     def test_revised_possible_absorption_does_not_invent_haircut(self):
         sig={**self.signal(),"evidence":{**self.signal()["evidence"],"scoring_method":p.scoring.METHOD}}
         with patch.object(p,"load_reaction",return_value={"status":"POSSIBLY_ABSORBED","factor":.5}):

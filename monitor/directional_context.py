@@ -44,7 +44,7 @@ def decisive(s):
     return "NEUTRAL" if s["unknown_bound"] <= EPS else "NO_DATA"
 
 
-def evaluate(assessments, weights, confirmed="NO_DATA", risk="UNKNOWN", scoring_method=None):
+def evaluate(assessments, weights, confirmed="NO_DATA", risk="UNKNOWN", scoring_method=None, signal_policy=None):
     if (len(assessments) != 30 or len(weights) != 30
             or len({a["ticker"] for a in assessments}) != 30
             or {a["ticker"] for a in assessments} != set(weights)
@@ -108,13 +108,30 @@ def evaluate(assessments, weights, confirmed="NO_DATA", risk="UNKNOWN", scoring_
             state="NO_RELIABLE_BACKGROUND"
     else:
         known=scoring.known_direction(c)
-    # Preserve the uncertainty of the LAST evidence assessment.
-    # This never claims a current price trend.
+    # In the current policy the weighted daily score already reflects the
+    # documented current impact of facts, judged in fundamental context.
+    # A separate longer-horizon grade cannot override that pressure.
+    session = scoring.session_direction(scores)
+    session_known = scoring.known_direction(d)
+    current = signal_policy == scoring.SESSION_POLICY
+    if current:
+        bias=session
+        if session=="NO_DATA":
+            state="SESSION_UNRESOLVED"
+        elif session=="NEUTRAL":
+            state="SESSION_NO_PRESSURE" if daily_mix=="NO_IMPULSE" else "SESSION_BALANCED"
+        elif base in SIGN:
+            state="SESSION_SUPPORTED" if session==base else "SESSION_CONTRARY_BACKGROUND"
+        else:
+            state="SESSION_INDEPENDENT"
+    # Preserve the uncertainty of the layer determining the direction.
+    # This is not a claim about a trend of the market price.
     return {"method":METHOD,"scoring_method":scoring_method,"combined_known_direction":known,
+            "session_direction":session,"session_known_direction":session_known,
             "bias":bias,"state":state,"fundamental_direction":base,
             "daily_direction":daily,"daily_mix":daily_mix,"combined_direction":joined,
             "counterevidence":counter,"confirmed_direction":confirmed,"risk":risk,
-            "scores":scores,"unknown_weight":c["unknown_bound"] if scoring_method==scoring.METHOD else d["unknown_bound"],
+            "scores":scores,"unknown_weight":d["unknown_bound"] if current or scoring_method!=scoring.METHOD else c["unknown_bound"],
             "carried_count":sum(a["daily"]=="NEUTRAL" and a.get("daily_basis")=="NO_MATERIAL_IMPULSE"
                                 and not a.get("blocking_event_keys") and a.get("information_transport")!="SOURCE_GAP"
                                 for a in rows)}
@@ -131,12 +148,17 @@ def snapshot(signal, coverage=None, at=None, checked_at=None,current_weights=Non
         weights=current_weights if current_weights is not None and set(current_weights)==set(old_weights) else old_weights
         reweighted=weights!=old_weights
         method=e.get("scoring_method")
-        context = evaluate(aa,weights,signal["direction"],signal["risk"],method)
+        policy=e.get("signal_policy")
+        context = evaluate(aa,weights,signal["direction"],signal["risk"],method,policy)
         # A weight refresh does not create a new confirmed impulse. It
         # can, however, remove a previous confirmation that no longer has
         # the required directional support; historical signal is immutable.
-        if reweighted and signal["direction"] in SIGN and (context["combined_direction"]!=signal["direction"] or (method!=scoring.METHOD and context["daily_direction"]!=signal["direction"])):
-            context=evaluate(aa,weights,"NO_DATA",signal["risk"],method)
+        if policy==scoring.SESSION_POLICY:
+            active_supported=context["session_direction"]==signal["direction"]
+        else:
+            active_supported=context["combined_direction"]==signal["direction"] and (method==scoring.METHOD or context["daily_direction"]==signal["direction"])
+        if reweighted and signal["direction"] in SIGN and not active_supported:
+            context=evaluate(aa,weights,"NO_DATA",signal["risk"],method,policy)
         context["signal_policy"]=e.get("signal_policy")
         context["signal_basis"]=e.get("signal_basis")
         context["weight_date"]=weight_date if weights is current_weights and weight_date else e.get("weight_date")

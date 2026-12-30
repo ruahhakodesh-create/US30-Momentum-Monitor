@@ -5,6 +5,8 @@ chooses the residual strength; Python checks that it is logically consistent.
 No fixed fundamental/intraday coefficient is used.
 """
 METHOD = "strength_cross_v2"
+SESSION_POLICY = "current_pressure_v1"
+ACTIVE_POLICIES = ("documented_active_v1", SESSION_POLICY)
 EPS = 1e-9
 SIGNS = {"UP": 1, "DOWN": -1}
 
@@ -53,3 +55,14 @@ def decisive(score):
     if net>unknown+EPS:return "UP"
     if -net>unknown+EPS:return "DOWN"
     return "NEUTRAL" if unknown<=EPS else "NO_DATA"
+
+
+def session_direction(scores):
+    """Primary intraday information direction, never a price prediction.
+
+    The daily grades measure economically documented current impact *in the
+    context of each constituent's fundamentals*. A long-term grade is not
+    added a second time; it remains a separate contextual assessment. No
+    minimum point threshold or fixed two-horizon coefficient is introduced.
+    """
+    return decisive(scores["daily"])

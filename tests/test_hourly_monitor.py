@@ -44,15 +44,19 @@ class HourlyTests(unittest.TestCase):
         out,w,impact,events,missing=h.normalize(self.result,self.fund,self.docs,[],self.policy)
         self.assertEqual(out["direction"],"NEUTRAL")
         self.assertEqual(out["known_direction"],"UP")
-        self.assertIn("Kierunek informacyjny: wzrostowy",out["headline"])
-        self.assertIn("brak materialnej aktywnej przewagi",out["headline"])
+        self.assertEqual(out["information_direction"],"NEUTRAL")
+        self.assertIn("Bieżąca presja informacyjna: neutralna",out["headline"])
+        self.assertIn("tło fundamentalne: wzrostowe",out["headline"])
+        self.assertIn("brak materialnego aktywnego impulsu",out["headline"])
         self.assertEqual(impact["daily"]["net"],0)
         self.assertGreater(impact["combined"]["net"],0)
-    def test_background_can_dominate_an_opposite_daily_impulse(self):
+    def test_background_cannot_override_current_documented_pressure(self):
         for row in self.result["rows"].values():row.update(f=3,d=-1,c=2)
         out,w,impact,events,missing=h.normalize(self.result,self.fund,self.docs,[],self.policy)
-        self.assertEqual(out["direction"],"NO_DATA")
+        self.assertEqual(out["direction"],"DOWN")
+        self.assertEqual(out["information_direction"],"DOWN")
         self.assertEqual(out["known_direction"],"UP")
+        self.assertIn("Bieżąca presja informacyjna: spadkowa",out["headline"])
         self.assertLess(impact["daily"]["net"],0)
         self.assertGreater(impact["combined"]["net"],0)
     def test_weak_pressure_does_not_generate_active_direction(self):
@@ -61,6 +65,7 @@ class HourlyTests(unittest.TestCase):
         self.assertLess(impact["combined"]["net"],0)
         self.assertEqual(out["direction"],"NEUTRAL")
         self.assertEqual(out["signal_basis"],"PRESSURE_ONLY")
+        self.assertEqual(out["information_direction"],"DOWN")
 
     def test_known_fact_cannot_keep_directional_daily_score(self):
         for row in self.result["rows"].values():row["activity"]="KNOWN_NO_INCREMENT"
@@ -80,11 +85,13 @@ class HourlyTests(unittest.TestCase):
         out,*_=h.normalize(self.result,self.fund,self.docs,[],self.policy)
         self.assertEqual(out["direction"],"NO_DATA")
         self.assertEqual(out["signal_basis"],"INCONSISTENT_VERDICT")
+        self.assertEqual(out["information_direction"],"DOWN")
 
     def test_inconsistent_combined_grade_does_not_invent_new_score(self):
         for row in self.result["rows"].values():row.update(f=3,d=-2,c=-1)
         out,w,impact,events,missing=h.normalize(self.result,self.fund,self.docs,[],self.policy)
-        self.assertEqual(out["direction"],"NO_DATA")
+        self.assertEqual(out["direction"],"DOWN")
+        self.assertEqual(out["information_direction"],"DOWN")
         self.assertAlmostEqual(impact["combined"]["unknown_bound"],1)
         self.assertAlmostEqual(impact["daily"]["unknown_bound"],0)
         self.assertEqual(len(missing),30)

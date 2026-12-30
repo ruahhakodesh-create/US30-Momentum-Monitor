@@ -203,6 +203,15 @@ def same_day_anchor(value,at):
 def information_direction(signal):
     if not signal:return None
     e=signal.get("evidence") or {}
+    if e.get("signal_policy")==scoring.SESSION_POLICY:
+        # Validate the current pressure from the daily layer rather than
+        # trusting a material-impulse label or the longer-horizon balance.
+        weighted=e.get("weighted_impact") or {}
+        try:
+            if "daily" not in weighted:weighted=scores(e["assessments"],e["index_weights"])
+            d=scoring.session_direction(weighted)
+            return d if d in SIGNS else None
+        except (KeyError,ValueError,TypeError):return None
     if signal.get("direction") in SIGNS:return signal["direction"]
     layer="combined" if e.get("scoring_method")==scoring.METHOD else "daily"
     net=(e.get("weighted_impact") or {}).get(layer,{}).get("net")
@@ -215,7 +224,7 @@ def bias_anchor(signal,old,at):
     """Same Warsaw day, same information sign; never reset on a new report ID."""
     direction=information_direction(signal)
     if direction not in SIGNS:return None
-    if old.get("information_direction")==direction:
+    if old.get("information_direction")==direction and ((signal.get("evidence") or {}).get("signal_policy")!=scoring.SESSION_POLICY or old.get("signal_policy")==scoring.SESSION_POLICY):
         anchor=same_day_anchor(old.get("bias_since"),at)
         if anchor:
             # Only a genuinely new, source-backed material surprise can
@@ -223,7 +232,7 @@ def bias_anchor(signal,old,at):
             # headline/report or re-evaluation of existing facts cannot.
             e=(signal or {}).get("evidence") or {}
             prior=same_day_anchor(old.get("assessed_at"),at)
-            if (e.get("signal_policy")=="documented_active_v1" and e.get("signal_basis")=="ACTIVE" and
+            if (e.get("signal_policy") in scoring.ACTIVE_POLICIES and e.get("signal_basis")=="ACTIVE" and
                     signal.get("id")!=old.get("analysis_id") and prior):
                 keys=set(e.get("signal_event_keys") or [])-set(old.get("signal_event_keys") or [])
                 surprise={a.get("impulse_event_key") for a in e.get("assessments",[])
@@ -327,11 +336,11 @@ def reaction_state(db,signal,at=None,market=None,old=None):
     revised=e.get("scoring_method")==scoring.METHOD
     daily=raw["daily"]["net"]
     net=raw["combined"]["net"] if revised else daily
-    direction=confirmed if confirmed in SIGNS else "UP" if net>1e-9 else "DOWN" if net<-1e-9 else None
+    direction=information_direction(signal) if e.get("signal_policy")==scoring.SESSION_POLICY else confirmed if confirmed in SIGNS else "UP" if net>1e-9 else "DOWN" if net<-1e-9 else None
     old=old or {}
     anchor=bias_anchor(signal,old,at)
     observations=market if market is not None else market_context(db,at,bias_since=anchor)
-    active_policy=e.get("signal_policy")=="documented_active_v1"
+    active_policy=e.get("signal_policy") in scoring.ACTIVE_POLICIES
     if active_policy:
         # The packet supplied to the model described the previous bias.
         # For a changed sign, do not treat pre-assessment price moves as a
@@ -349,6 +358,7 @@ def reaction_state(db,signal,at=None,market=None,old=None):
         # When the cumulative quote is missing, a one-hour correction
         # cannot establish that the previously observed contradiction ended.
         if (anchor and old.get("information_direction")==direction and
+                (e.get("signal_policy")!=scoring.SESSION_POLICY or old.get("signal_policy")==scoring.SESSION_POLICY) and
                 same_day_anchor(old.get("bias_since"),at)==anchor and
                 (old.get("market_comparison") or {}).get("status")=="OPPOSITE" and
                 relevant.get("since_bias",{}).get("status")!="OK" and
@@ -356,7 +366,7 @@ def reaction_state(db,signal,at=None,market=None,old=None):
             comparison={**(old.get("market_comparison") or {}),"status":"OPPOSITE",
                         "carried_opposition":True}
     else:comparison=compare_market(observations,direction)
-    base.update(bias_since=anchor.isoformat() if anchor else None,
+    base.update(signal_policy=e.get("signal_policy"),bias_since=anchor.isoformat() if anchor else None,
                 assessed_at=signal.get("asof"),signal_event_keys=e.get("signal_event_keys") or [])
     base.update(market_observations=observations,market_comparison=comparison,
                 information_direction=direction)

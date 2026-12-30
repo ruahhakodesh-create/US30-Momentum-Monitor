@@ -102,13 +102,13 @@ a:focus-visible,summary:focus-visible{outline:2px solid var(--green);outline-off
 <div id="notice" class="notice" data-tone="gray" role="status" hidden></div>
 <section id="hero" class="card hero" data-tone="gray" aria-live="polite">
   <div class="hero-main">
-    <span class="overline" id="directionTitle">Aktualny kierunek informacyjny</span>
+    <span class="overline" id="directionTitle">Kierunek bieżącej presji informacyjnej</span>
     <div id="direction" class="hero-direction"><span id="directionArrow" class="arrow" aria-hidden="true"></span><span id="directionText">OCZEKIWANIE</span></div>
     <p id="directionHint" class="hero-hint">Oczekiwanie na zweryfikowaną ocenę.</p>
     <div id="confirmation" class="confirmation" data-tone="gray"><span class="overline" id="confirmationLabel">Aktywny impuls:</span><span id="confirmationValue" class="confirmation-value">NIEUSTALONE</span></div>
   </div>
   <div id="verdict" class="hero-verdict" data-tone="gray">
-    <span class="overline">Ocena przesłanek i reakcji</span>
+    <span class="overline">Relacja do tła fundamentalnego</span>
     <p id="verdictValue" class="verdict-value">Nieustalone</p>
     <p id="verdictNote" class="verdict-note">—</p>
   </div>
@@ -117,7 +117,7 @@ a:focus-visible,summary:focus-visible{outline:2px solid var(--green);outline-off
   <article class="card metric" id="fundCard" data-tone="gray"><span class="overline">Tło fundamentalne</span><p class="metric-value" id="fundValue">—</p><p class="metric-note" id="fundNote">Ważona ocena 30 spółek</p></article>
   <article class="card metric" id="dailyCard" data-tone="gray"><span class="overline">Bieżące impulsy</span><p class="metric-value" id="dailyValue">—</p><p class="metric-note" id="dailyNote">Zweryfikowane wiadomości</p></article>
   <article class="card metric" id="riskCard" data-tone="gray"><span class="overline">Niepewność oceny AI</span><p class="metric-value" id="riskValue">—</p><p class="metric-note">Nie oznacza prawdopodobieństwa odwrócenia ceny</p></article>
-  <article class="card metric" id="unknownCard" data-tone="gray"><span class="overline">Niepewność informacyjna</span><p class="metric-value number" id="unknownValue">—</p><p class="metric-note">Waga spółek z nierozstrzygniętym wpływem</p></article>
+  <article class="card metric" id="unknownCard" data-tone="gray"><span class="overline">Niepewność informacyjna</span><p class="metric-value number" id="unknownValue">—</p><p class="metric-note">Waga spółek z nierozstrzygniętym wpływem bieżącym</p></article>
 </section>
 <section class="grid second-row" aria-label="Potwierdzenie impulsu i monitoring">
   <article class="card impulse-card" id="impulseCard" data-tone="gray"><span class="overline" id="impulseTitle">Potwierdzony aktywny impuls</span><p id="impulseValue" class="metric-value">—</p><p id="impulseNote" class="metric-note">Oczekiwanie na dane</p></article>
@@ -162,6 +162,12 @@ const backgroundLabel={UP:'WZROSTOWE',DOWN:'SPADKOWE',NEUTRAL:'NEUTRALNE',NO_DAT
 const riskLabel={LOW:'NISKIE',ELEVATED:'PODWYŻSZONE',HIGH:'WYSOKIE',UNKNOWN:'NIEUSTALONE'};
 const dayLabel={MIXED:'MIESZANE',UP_ONLY:'WZROSTOWE',DOWN_ONLY:'SPADKOWE',UNRESOLVED:'NIEUSTALONE',NO_IMPULSE:'BRAK NOWEGO'};
 const verdicts={
+  SESSION_SUPPORTED:['Tło zgodne z presją','Fundamenty i aktualne informacje wskazują tę samą stronę.','gray'],
+  SESSION_CONTRARY_BACKGROUND:['Przeciwstawne horyzonty','Bieżące informacje napierają przeciwnie do fundamentów.','gray'],
+  SESSION_INDEPENDENT:['Presja bieżąca','Długoterminowe tło nie rozstrzyga kierunku bieżącego.','gray'],
+  SESSION_NO_PRESSURE:['Brak kierunkowego impulsu','Nie stwierdzono udokumentowanego bieżącego wpływu kierunkowego.','gray'],
+  SESSION_BALANCED:['Równowaga bieżących przesłanek','Przeciwstawne aktualne wpływy się równoważą.','gray'],
+  SESSION_UNRESOLVED:['Nieustalona presja','Nierozstrzygnięte istotne informacje mogą zmienić bilans.','gray'],
   BACKGROUND_WEAKENED:['Osłabienie kierunku','Przeciwny impuls osłabia tło, lecz wypadkowa zachowuje jego kierunek.','gray'],
   SUPPORTED:['Tło wspierane','Bieżące zweryfikowane informacje są zgodne z oceną kierunkową.','green'],
   BACKGROUND_INTACT:['Brak potwierdzonego odwrócenia','Brak dowodu odwrócenia nie oznacza braku ryzyka.','gray'],
@@ -292,63 +298,50 @@ function makeView(data){
     latest,macro:data?.macro?.upcoming?.[0]||null,serverTime:formatDate(data?.serverTime),
     confirmationLabel:'Potwierdzenie:',fundNote:'Ważona ocena 30 spółek',impulseTitle:'Potwierdzony aktywny impuls',directionTitle:'Aktualny sygnał informacyjny'
   };
-  // The combined direction is the informational balance, NOT an entry
-  // recommendation. The existing unknown-weight bound determines whether it
-  // is resolved; absence of a material active event or a price disagreement
-  // must not suppress or reverse that descriptive direction.
+  // Render the live, server-calculated current information pressure.
+  // The separately calculated long-horizon balance is contextual only.
   if(hasContext&&c.scoring_method==='strength_cross_v2'){
     const available=!invalidInfo&&!researchCritical;
-    const policyCurrent=c.signal_policy==='documented_active_v1';
+    const policyCurrent=c.signal_policy==='current_pressure_v1';
     const current=available&&policyCurrent;
-    const joined=c.combined_direction;
+    const joined=c.session_direction;
     const resolved=current&&['UP','DOWN','NEUTRAL'].includes(joined);
     const directional=resolved&&['UP','DOWN'].includes(joined);
     const activeEvidence=c.signal_basis==='ACTIVE'&&['UP','DOWN'].includes(c.confirmed_direction)&&c.confirmed_direction===joined;
     const pressureOnly=c.signal_basis==='PRESSURE_ONLY';
-    const relationship={
-      SUPPORTED:['Wzmocnienie kierunku','Bieżące informacje wzmacniają ważoną wypadkową.'],
-      BACKGROUND_INTACT:['Utrzymanie tła','Łączna ocena zachowuje kierunek tła.'],
-      BACKGROUND_WEAKENED:['Osłabienie kierunku','Bieżący impuls przeciwny, lecz wypadkowa nadal po stronie tła.'],
-      OPPOSITE_EVIDENCE:['Zmiana kierunku informacyjnego','Ważona wypadkowa zmieniła znak względem tła.'],
-      REVERSAL_RISK:['Ryzyko zmiany kierunku','Przeciwne informacje mogą przeważyć tło; wynik jeszcze nierozstrzygnięty.'],
-      BACKGROUND_UNCERTAIN:['Niepewna wypadkowa','Brak jednoznacznego rozstrzygnięcia relacji obu horyzontów.'],
-      ACTIVE_IMPULSE:['Kierunek wypadkowy','Ważona wypadkowa wskazuje jedną stronę.'],
-      NO_RELIABLE_BACKGROUND:['Brak przewagi','Ważona ocena nie daje rozstrzygającej przewagi.']
-    }[c.state]||['Ocena relacji','Wypadkowa tła i bieżących informacji.'];
     view.fundNote=scoreText(c.scores?.fundamental)+' · tło 30 spółek';
-    view.dailyNote=scoreText(c.scores?.daily)+' · bieżące informacje';
-    const known=c.combined_known_direction||combinedKnown;
-    const balance=['UP','DOWN'].includes(known)?'Bilans '+directionLabel[known].toLowerCase()+': '+scoreText(c.scores?.combined)+'. ':'Bilans: '+scoreText(c.scores?.combined)+'. ';
-    view.directionTitle='AKTUALNY KIERUNEK INFORMACYJNY';
+    view.dailyNote=scoreText(c.scores?.daily)+' · bieżący wpływ w kontekście fundamentów';
+    const known=c.session_known_direction||dailyKnown;
+    const balance=['UP','DOWN'].includes(known)?'Znana presja '+(known==='UP'?'wzrostowa':'spadkowa')+': '+scoreText(c.scores?.daily)+'. ':'Bilans bieżący: '+scoreText(c.scores?.daily)+'. ';
+    view.directionTitle='KIERUNEK BIEŻĄCEJ PRESJI INFORMACYJNEJ';
     view.direction=!available?(invalidInfo?'WSTRZYMANY':'NIEUSTALONY'):!policyCurrent?'OCZEKIWANIE NA NOWĄ OCENĘ':resolved?(joined==='NEUTRAL'?'NEUTRALNY':directionLabel[joined]):'NIEUSTALONY';
     view.directionTone=directional?tone(joined):'gray';
     view.arrow=directional?(joined==='UP'?'↑':'↓'):'';
-    view.hint=!available?'Brak aktualnego potwierdzenia.':!policyCurrent?balance+'Ocena sprzed zmiany metodologii.':
-      balance+(directional?'Wypadkowa tła fundamentalnego i bieżących informacji.':resolved?'Przesłanki netto się równoważą.':'Niepewność informacyjna nie pozwala rozstrzygnąć kierunku.');
+    view.hint=!available?'Brak aktualnego potwierdzenia.':!policyCurrent?balance+'Poprzednia metoda. Kolejny cykl oceni bieżący wpływ w kontekście fundamentów.':
+      balance+(directional?'Ocena ważona 30 spółek. Tło fundamentalne jest kontekstem, nie odrębnym impulsem.':resolved?(c.state==='SESSION_NO_PRESSURE'?'Brak udokumentowanej kierunkowej presji.':'Przesłanki bieżące netto się równoważą.'):'Waga nierozstrzygniętego wpływu może zmienić ten bilans.');
     view.confirmationLabel='Aktywny impuls:';
-    view.confirmationValue=!available?'NIEAKTUALNY':!policyCurrent?'POPRZEDNIA METODA':activeEvidence?'UDOKUMENTOWANY':pressureOnly?'BRAK MATERIALNEJ PRZEWAGI':'NIEUSTALONY';
+    view.confirmationValue=!available?'NIEAKTUALNY':!policyCurrent?'POPRZEDNIA METODA':activeEvidence?'UDOKUMENTOWANY':pressureOnly?'BRAK MATERIALNEGO IMPULSU':'NIEUSTALONY';
     view.confirmationTone=current&&activeEvidence?tone(joined):'gray';
-    view.verdict=current?relationship[0]:available?'Ocena poprzedniej metody':'Ocena nieaktualna';
-    view.verdictTone=current&&resolved&&c.state==='OPPOSITE_EVIDENCE'?tone(joined):'gray';
-    view.verdictNote=current?relationship[1]:available?'Następny cykl zastosuje nową kontrolę aktywnego wpływu.':'Monitoring nie potwierdził aktualności oceny.';
+    view.verdict=current?verdict[0]:available?'Ocena poprzedniej metody':'Ocena nieaktualna';
+    view.verdictTone='gray';
+    view.verdictNote=current?verdict[1]:available?'Następny cykl zastosuje nową metodę.':'Monitoring nie potwierdził aktualności oceny.';
     view.impulseTitle='WERYFIKACJA REAKCJI RYNKU';
-    // Compare only observations associated with the displayed direction.
     const matching=directional&&comparison?.direction===joined;
-    const status=matching?comparison.status:null;
-    view.impulseValue=!available?'WSTRZYMANA':!policyCurrent?'POPRZEDNIA OCENA':!directional?'BRAK KIERUNKU DO PORÓWNANIA':status==='OPPOSITE'?'PRZECIWNA':status==='MIXED'?'MIESZANA':status==='ALIGNED'?'ZGODNA':status==='FLAT'?'BRAK RUCHU':'NIEDOSTĘPNA';
-    view.impulseNote=!available?'Ocena nieaktualna.':!directional?'Brak rozstrzygniętego kierunku informacyjnego.':!matching?'Brak obserwacji dla aktualnego kierunku informacyjnego.':reactionNote;
-    view.impulseTone=current&&status==='OPPOSITE'?'red':current&&status==='ALIGNED'?'green':'gray';
-    // A prior price-based suspension concerns the active impulse only.
-    // Keep an actual monitoring failure visible, but do not warn that an
-    // informational balance is suspended solely because of price.
+    const reactionStatus=matching?comparison.status:null;
+    view.impulseValue=!available?'WSTRZYMANA':!policyCurrent?'POPRZEDNIA OCENA':!directional?'BRAK KIERUNKU DO PORÓWNANIA':reactionStatus==='OPPOSITE'?'PRZECIWNA':reactionStatus==='MIXED'?'MIESZANA':reactionStatus==='ALIGNED'?'ZGODNA':reactionStatus==='FLAT'?'BRAK RUCHU':'NIEDOSTĘPNA';
+    const hour=imp?.marketObservations?.last_hour;
+    const lastHour=hour?.status==='OK'&&typeof hour.pct==='number'&&Number.isFinite(hour.pct)?' Ostatni ruch YM: '+signedPercent.format(hour.pct)+'% ('+formatDate(hour.from)+' – '+formatDate(hour.to)+'). Sam ruch nie potwierdza oddziaływania informacji.':'';
+    view.impulseNote=!available?'Ocena nieaktualna.':!policyCurrent?'Nowa kontrola po kolejnym cyklu.':!directional?'Brak rozstrzygniętej bieżącej presji do porównania.'+lastHour:!matching?'Brak obserwacji dla aktualnej presji.'+lastHour:reactionNote+(!observedValid?lastHour:'');
+    view.impulseTone=current&&reactionStatus==='OPPOSITE'?'red':current&&reactionStatus==='ALIGNED'?'green':'gray';
     if(current&&suspended&&notice==='Potwierdzony impuls jest wstrzymany przez kontrolę reakcji.'){
       view.notice='';view.noticeTone='gray';
     }
-    // Show the real information analysis instead of a synthetic price-only
-    // transition as the newest report.
     view.latest=(data?.signals||[]).filter(s=>!s.isReaction).at(-1)||latest;
     view.risk=riskLabel[c.risk]||'—';view.riskTone=riskTone(c.risk);
-    view.analysisMetaNote='';
+    // The old method's uncertainty described the combined layer. During
+    // transition identify the current layer explicitly from the saved data.
+    view.unknown=validFraction(c.scores?.daily?.unknown_bound)?percent.format(c.scores.daily.unknown_bound):'—';
+    view.analysisMetaNote=policyCurrent?'':' · Poprzednia metoda';
   }
   if(hasContext&&run?.architecture==='hourly_information_v1'&&c.scoring_method!=='strength_cross_v2')view.hint+=' Wynik poprzedniej metodologii – nowa ocena po kolejnym cyklu.';
   return view;

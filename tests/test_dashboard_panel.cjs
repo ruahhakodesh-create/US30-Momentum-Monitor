@@ -105,48 +105,48 @@ assert.equal(v.direction,'WSTRZYMANY');
 v=ctx.view({...opposed,impulse:{...opposed.impulse,effectiveDirection:'DOWN'},directionalContext:{...opposed.directionalContext,confirmed_direction:'DOWN',combined_direction:'DOWN'}});
 assert.equal(v.direction,'RYNEK PRZECIWNY');
 
-// The combined information direction is independent of the active impulse
-// and price reaction. Historical methods and stale/error cases stay gated.
-const revised={...weak,directionalContext:{...weak.directionalContext,scoring_method:'strength_cross_v2',state:'BACKGROUND_WEAKENED',bias:'UP',
-  combined_direction:'UP',combined_known_direction:'UP',confirmed_direction:'UP',daily_direction:'DOWN',fundamental_direction:'UP',
-  scores:{fundamental:{net:.3},daily:{net:-.1},combined:{net:.2,unknown_bound:0}}},
+// The previous policy is explicitly marked as historical until new analysis.
+const revised={...weak,directionalContext:{...weak.directionalContext,scoring_method:'strength_cross_v2',signal_policy:'documented_active_v1',state:'BACKGROUND_WEAKENED',bias:'UP',
+  combined_direction:'UP',combined_known_direction:'UP',confirmed_direction:'NEUTRAL',daily_direction:'DOWN',fundamental_direction:'UP',
+  scores:{fundamental:{net:.3},daily:{net:-.10,unknown_bound:.02},combined:{net:.2,unknown_bound:0}}},
   impulse:{effectiveDirection:'NO_DATA',suspended:true,marketComparison:{status:'OPPOSITE',direction:'UP',window:'since_bias',observation:{...observed,pct:-.4}}}
 };
 v=ctx.view(revised);
 assert.equal(v.direction,'OCZEKIWANIE NA NOWĄ OCENĘ');assert.equal(v.directionTone,'gray');assert.equal(v.confirmationValue,'POPRZEDNIA METODA');
-assert.match(v.hint,/\+20,00 pkt/);assert.match(v.fundNote,/\+30,00 pkt/);
-const current={...revised,directionalContext:{...revised.directionalContext,signal_policy:'documented_active_v1',signal_basis:'ACTIVE'}};
+assert.match(v.hint,/-10,00 pkt/);assert.match(v.fundNote,/\+30,00 pkt/);
+// The primary value is the SERVER-CALCULATED session_direction, not
+// a UI sign flip, price movement, active verdict or the combined score.
+const current={...revised,directionalContext:{...revised.directionalContext,signal_policy:'current_pressure_v1',signal_basis:'ACTIVE',confirmed_direction:'DOWN',bias:'DOWN',session_direction:'DOWN',session_known_direction:'DOWN',state:'SESSION_CONTRARY_BACKGROUND'},
+ impulse:{effectiveDirection:'DOWN',marketComparison:{status:'ALIGNED',direction:'DOWN',observation:{...observed,pct:-.4}}}};
 v=ctx.view(current);
-assert.equal(v.direction,'WZROSTOWY');assert.equal(v.directionTone,'green');assert.equal(v.confirmationValue,'UDOKUMENTOWANY');
-assert.equal(v.impulseValue,'PRZECIWNA');assert.equal(v.impulseTone,'red');assert.match(v.impulseNote,/Od początku tej przewagi/);
-assert.equal(v.verdict,'Osłabienie kierunku');
+assert.equal(v.direction,'SPADKOWY');assert.equal(v.directionTone,'red');assert.equal(v.confirmationValue,'UDOKUMENTOWANY');
+assert.equal(v.impulseValue,'ZGODNA');assert.equal(v.impulseTone,'green');assert.equal(v.verdict,'Przeciwstawne horyzonty');assert.match(v.hint,/-10,00 pkt/);
+v=ctx.view({...current,impulse:{effectiveDirection:'NO_DATA',suspended:true,marketComparison:{status:'OPPOSITE',direction:'DOWN',observation:observed}}});
+assert.equal(v.direction,'SPADKOWY');assert.equal(v.directionTone,'red');assert.equal(v.impulseValue,'PRZECIWNA');
 v=ctx.view({...current,run:{...current.run,status:'BUDGET_LIMIT'}});
 assert.equal(v.direction,'WSTRZYMANY');assert.equal(v.directionTone,'gray');assert.equal(v.impulseValue,'WSTRZYMANA');
 const pressure={...current,directionalContext:{...current.directionalContext,signal_basis:'PRESSURE_ONLY',confirmed_direction:'NEUTRAL'}};
-v=ctx.view({...pressure,impulse:{effectiveDirection:'NEUTRAL',marketComparison:{status:'ALIGNED',direction:'UP',observation:observed}}});
-assert.equal(v.direction,'WZROSTOWY');assert.equal(v.directionTone,'green');assert.equal(v.confirmationValue,'BRAK MATERIALNEJ PRZEWAGI');assert.equal(v.impulseValue,'ZGODNA');assert.equal(v.impulseTone,'green');
-v=ctx.view({...current,impulse:{effectiveDirection:'UP',marketComparison:{status:'ALIGNED',direction:'UP',observation:observed}}});
-assert.equal(v.direction,'WZROSTOWY');assert.equal(v.confirmationValue,'UDOKUMENTOWANY');assert.equal(v.impulseValue,'ZGODNA');
-v=ctx.view({...current,impulse:{effectiveDirection:'UP',marketComparison:{status:'MIXED',direction:'UP',observation:observed}}});
-assert.equal(v.impulseValue,'MIESZANA');
-v=ctx.view({...pressure,impulse:null});assert.equal(v.direction,'WZROSTOWY');assert.equal(v.impulseValue,'NIEDOSTĘPNA');
-v=ctx.view({...pressure,impulse:{marketComparison:{status:'ALIGNED',direction:'DOWN',observation:observed}}});assert.equal(v.direction,'WZROSTOWY');assert.equal(v.impulseValue,'NIEDOSTĘPNA');
-// Exact reported 29 Dec 13:03 balance and a mixed YM response.
-const reported={...pressure,directionalContext:{...pressure.directionalContext,state:'BACKGROUND_INTACT',daily_mix:'MIXED',daily_direction:'NO_DATA',risk:'ELEVATED',scores:{fundamental:{net:.1654},daily:{net:.0139},combined:{net:.1939,unknown_bound:.0439}},unknown_weight:.0439},
- run:{...pressure.run,at:'2026-12-29T12:03:21Z'},serverTime:'2026-12-29T12:08:00Z',
- impulse:{effectiveDirection:'NEUTRAL',risk:'HIGH',marketComparison:{status:'MIXED',direction:'UP',window:'last_hour',observation:{...observed,pct:-.01}}}};
+v=ctx.view(pressure);
+assert.equal(v.direction,'SPADKOWY');assert.equal(v.confirmationValue,'BRAK MATERIALNEGO IMPULSU');assert.equal(v.impulseValue,'ZGODNA');
+v=ctx.view({...pressure,impulse:null});assert.equal(v.direction,'SPADKOWY');assert.equal(v.impulseValue,'NIEDOSTĘPNA');
+v=ctx.view({...pressure,impulse:{marketComparison:{status:'ALIGNED',direction:'UP',observation:observed}}});assert.equal(v.direction,'SPADKOWY');assert.equal(v.impulseValue,'NIEDOSTĘPNA');
+// Exact reported 30 Dec 16:03 scores. Price data from the previous combined
+// policy cannot be presented as confirmation of the newly assessed pressure.
+const reported={...pressure,directionalContext:{...pressure.directionalContext,risk:'ELEVATED',scores:{fundamental:{net:.1603},daily:{net:-.0569,unknown_bound:.0306},combined:{net:.1238,unknown_bound:.0306}},unknown_weight:.0306},
+ run:{...pressure.run,at:'2026-12-30T15:03:52Z'},serverTime:'2026-12-30T15:08:00Z',
+ impulse:{effectiveDirection:'NEUTRAL',risk:'HIGH',marketComparison:{status:'UNAVAILABLE',direction:'DOWN'},marketObservations:{last_hour:{...observed,pct:-.13}}}};
 v=ctx.view(reported);ctx.render(reported);
-assert.equal(v.direction,'WZROSTOWY');assert.equal(v.directionTone,'green');assert.match(v.hint,/\+19,39 pkt/);assert.equal(v.impulseValue,'MIESZANA');assert.equal(v.risk,'PODWYŻSZONE');assert.equal(elements.get('confirmationLabel').textContent,'Aktywny impuls:');
-assert.equal(elements.get('directionText').textContent,'WZROSTOWY');
-const down={...reported,directionalContext:{...reported.directionalContext,bias:'DOWN',combined_direction:'DOWN',combined_known_direction:'DOWN',state:'OPPOSITE_EVIDENCE',scores:{combined:{net:-.1939,unknown_bound:.0439}}},impulse:{marketComparison:{status:'OPPOSITE',direction:'DOWN',observation:observed}}};
-v=ctx.view(down);assert.equal(v.direction,'SPADKOWY');assert.equal(v.directionTone,'red');assert.equal(v.impulseValue,'PRZECIWNA');assert.equal(v.verdict,'Zmiana kierunku informacyjnego');
-const unresolved={...reported,directionalContext:{...reported.directionalContext,bias:'NO_DATA',combined_direction:'NO_DATA',state:'BACKGROUND_UNCERTAIN',scores:{combined:{net:.03,unknown_bound:.1}}}};
-v=ctx.view(unresolved);assert.equal(v.direction,'NIEUSTALONY');assert.equal(v.directionTone,'gray');assert.equal(v.impulseValue,'BRAK KIERUNKU DO PORÓWNANIA');
-const neutral={...reported,directionalContext:{...reported.directionalContext,bias:'NEUTRAL',combined_direction:'NEUTRAL',combined_known_direction:'NEUTRAL',state:'NO_RELIABLE_BACKGROUND',scores:{combined:{net:0,unknown_bound:0}}}};
+assert.equal(v.direction,'SPADKOWY');assert.match(v.hint,/-5,69 pkt/);assert.equal(v.impulseValue,'NIEDOSTĘPNA');assert.match(v.impulseNote,/-0,13%/);assert.equal(v.risk,'PODWYŻSZONE');assert.match(v.unknown,/3,06/);
+assert.equal(elements.get('directionText').textContent,'SPADKOWY');
+const up={...reported,directionalContext:{...reported.directionalContext,bias:'UP',session_direction:'UP',session_known_direction:'UP',fundamental_direction:'DOWN',combined_direction:'DOWN',state:'SESSION_CONTRARY_BACKGROUND',scores:{fundamental:{net:-.2},daily:{net:.0569,unknown_bound:.03},combined:{net:-.12}}},impulse:{marketComparison:{status:'MIXED',direction:'UP',observation:observed}}};
+v=ctx.view(up);assert.equal(v.direction,'WZROSTOWY');assert.equal(v.directionTone,'green');assert.equal(v.impulseValue,'MIESZANA');
+const unresolved={...reported,directionalContext:{...reported.directionalContext,bias:'NO_DATA',session_direction:'NO_DATA',state:'SESSION_UNRESOLVED',scores:{daily:{net:-.0569,unknown_bound:.0723},combined:{net:.096}}}};
+v=ctx.view(unresolved);assert.equal(v.direction,'NIEUSTALONY');assert.match(v.hint,/-5,69 pkt/);assert.equal(v.directionTone,'gray');assert.equal(v.impulseValue,'BRAK KIERUNKU DO PORÓWNANIA');
+const neutral={...reported,directionalContext:{...reported.directionalContext,bias:'NEUTRAL',session_direction:'NEUTRAL',session_known_direction:'NEUTRAL',state:'SESSION_NO_PRESSURE',scores:{daily:{net:0,unknown_bound:0},combined:{net:.16}}}};
 v=ctx.view(neutral);assert.equal(v.direction,'NEUTRALNY');assert.equal(v.directionTone,'gray');
 v=ctx.view({...reported,run:{...reported.run,status:'ERROR'}});assert.equal(v.direction,'WSTRZYMANY');
-v=ctx.view({...reported,run:{...reported.run,at:'2026-12-29T08:03:00Z'}});assert.equal(v.direction,'WSTRZYMANY');
+v=ctx.view({...reported,run:{...reported.run,at:'2026-12-30T08:03:00Z'}});assert.equal(v.direction,'WSTRZYMANY');
 v=ctx.view({...reported,run:{...reported.run,analysis:'NO_SOURCE_DATA'}});assert.equal(v.direction,'NIEUSTALONY');
 const transitioned={...reported,signals:[{id:'a',direction:'NEUTRAL',headline:'Informacje'},{id:'r',isReaction:true,direction:'NO_DATA',headline:'Sygnał wstrzymany'}]};
-v=ctx.view(transitioned);assert.equal(v.latest.headline,'Informacje');assert.equal(v.direction,'WZROSTOWY');
-console.log('PASS combined information direction, neutral vs unresolved, independent active impulse and price, reported 13:03 case, monitoring safeguards');
+v=ctx.view(transitioned);assert.equal(v.latest.headline,'Informacje');assert.equal(v.direction,'SPADKOWY');
+console.log('PASS current information pressure, reported 16:03 case, uncertainty, price separation, stale/budget safeguards');
