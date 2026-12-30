@@ -162,11 +162,11 @@ select 'PASS bounded overflow stage and one Sol assessment' as result;
 
 -- Current cumulative cap includes all previous ledger entries.
 truncate public.api_calls;
-do $
+do $$
 begin
   insert into public.api_calls(created_at,stage,model,reserve_usd,cost_usd)
     values(now()-interval '2 days','hourly_analysis','gpt-6.2-sol',69.8,69.8);
   if public.monitor_api_remaining()<>.2 then raise exception 'Current cumulative cap'; end if;
   if public.monitor_reserve_api('hourly_analysis','gpt-6.2-sol',.21) is not null then raise exception 'Current cumulative cap bypass'; end if;
-end $;
+end $$;
 select 'PASS 70 USD cumulative cap and 3.50 USD daily cap' as result;
