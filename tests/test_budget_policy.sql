@@ -148,7 +148,7 @@ truncate public.api_calls;
 \ir ../db/hourly_overflow_policy.sql
 do $$
 begin
-  if public.monitor_api_remaining()<>3 then raise exception 'Daily cap not 3 USD'; end if;
+  if public.monitor_api_remaining()<>3.5 then raise exception 'Daily cap not 3.50 USD'; end if;
   if public.monitor_api_stage_remaining('hourly_screen','gpt-6-luna')<>.25 then raise exception 'Overflow allowance'; end if;
   if public.monitor_reserve_api('hourly_screen','gpt-6.2-sol',.01) is not null then raise exception 'Wrong screening model'; end if;
   if public.monitor_reserve_api('hourly_screen','gpt-6-luna',.26) is not null then raise exception 'Screening cap bypass'; end if;
@@ -159,3 +159,14 @@ begin
   if public.monitor_reserve_api('hourly_analysis','gpt-6.2-sol',.01) is not null then raise exception 'Duplicate final call'; end if;
 end $$;
 select 'PASS bounded overflow stage and one Sol assessment' as result;
+
+-- Current cumulative cap includes all previous ledger entries.
+truncate public.api_calls;
+do $
+begin
+  insert into public.api_calls(created_at,stage,model,reserve_usd,cost_usd)
+    values(now()-interval '2 days','hourly_analysis','gpt-6.2-sol',69.8,69.8);
+  if public.monitor_api_remaining()<>.2 then raise exception 'Current cumulative cap'; end if;
+  if public.monitor_reserve_api('hourly_analysis','gpt-6.2-sol',.21) is not null then raise exception 'Current cumulative cap bypass'; end if;
+end $;
+select 'PASS 70 USD cumulative cap and 3.50 USD daily cap' as result;

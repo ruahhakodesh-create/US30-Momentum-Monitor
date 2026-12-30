@@ -1,10 +1,10 @@
--- User-approved permanent caps (2026-12-28): $25 cumulative, $3 per Warsaw day.
+-- User-approved permanent caps (2026-12-30): $70 cumulative, $3.50 per Warsaw day.
 -- Keep all historical costs and pending reservations; never reset the ledger.
 create or replace function public.monitor_api_remaining()
 returns numeric language sql stable security invoker set search_path='' as $$
  select greatest(0, least(
-   25 - (select coalesce(sum(coalesce(cost_usd,reserve_usd)),0) from public.api_calls),
-   3 - (select coalesce(sum(coalesce(cost_usd,reserve_usd)),0) from public.api_calls
+   70 - (select coalesce(sum(coalesce(cost_usd,reserve_usd)),0) from public.api_calls),
+   3.5 - (select coalesce(sum(coalesce(cost_usd,reserve_usd)),0) from public.api_calls
            where created_at >= date_trunc('day',now() at time zone 'Europe/Warsaw') at time zone 'Europe/Warsaw')
  ));
 $$;
