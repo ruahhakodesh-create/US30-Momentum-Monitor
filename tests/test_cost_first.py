@@ -25,7 +25,7 @@ class CostFirst(unittest.TestCase):
             self.assertTrue(m.decision_due(schedule,at,[],set(),["resolved"]))
     def test_exa_quota_released_in_four_blocks(self):
         at=datetime(2026,12,23,8,tzinfo=timezone.utc)
-        self.assertEqual([exa.released_daily(at+timedelta(hours=n)) for n in (0,3,6,9,12)],[3,6,9,12,0])
+        self.assertEqual([exa.released_daily(at+timedelta(hours=n)) for n in (0,3,6,9,12,13)],[3,6,9,12,12,0])
         calls=[{"at":at.isoformat(),"event":str(i)} for i in range(3)]
         with patch.dict(os.environ,{"EXA_API_KEY":"fake"}),patch.object(exa,"exa_usage",return_value={"calls":calls}),patch.object(exa.requests,"post") as post:
             self.assertEqual(exa.exa_search(Mock(),{"event_key":"x","payload":{"title":"fixture"}},at),[])

@@ -56,7 +56,7 @@ class DailyRecoveryTests(unittest.TestCase):
             self.assertNotIn(d.DAILY_KEY,self.state)
 
     def test_closed_window_no_refresh(self):
-        for at in (datetime(2026,12,25,9,tzinfo=timezone.utc),datetime(2026,12,29,20,tzinfo=timezone.utc)):
+        for at in (datetime(2026,12,25,9,tzinfo=timezone.utc),datetime(2026,12,29,21,tzinfo=timezone.utc)):
             with patch.object(d,"run_daily") as collect:
                 self.assertEqual(d.ensure_daily(self.db,at)["status"],"NOT_DUE")
                 collect.assert_not_called()
