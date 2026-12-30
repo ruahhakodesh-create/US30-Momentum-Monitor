@@ -10,11 +10,11 @@ class AnalysisWindowTests(unittest.TestCase):
         return datetime(2026, month, 21, hour, minute, tzinfo=timezone.utc)
 
     def test_warsaw_winter(self):
-        for hour, minute, expected in [(7,59,False),(8,0,True),(19,59,True),(20,0,False),(23,59,False),(0,0,False)]:
+        for hour, minute, expected in [(7,59,False),(8,0,True),(19,59,True),(20,0,True),(20,3,True),(20,59,True),(21,0,False),(23,59,False),(0,0,False)]:
             self.assertEqual(w.is_open(self.utc(12,hour,minute)),expected)
 
     def test_warsaw_summer(self):
-        for hour, minute, expected in [(6,59,False),(7,0,True),(18,59,True),(19,0,False)]:
+        for hour, minute, expected in [(6,59,False),(7,0,True),(18,59,True),(19,0,True),(19,3,True),(19,59,True),(20,0,False)]:
             self.assertEqual(w.is_open(self.utc(7,hour,minute)),expected)
 
     def test_weekends_closed_in_warsaw(self):
@@ -25,7 +25,7 @@ class AnalysisWindowTests(unittest.TestCase):
 
     def test_no_paid_openai_or_exa_when_closed(self):
         from monitor import api_monitor as m, exa_research as exa
-        for closed in [datetime(2026,12,25,12,tzinfo=timezone.utc),self.utc(12,20),datetime(2026,12,19,12,tzinfo=timezone.utc),datetime(2026,12,20,12,tzinfo=timezone.utc)]:
+        for closed in [datetime(2026,12,25,12,tzinfo=timezone.utc),self.utc(12,21),datetime(2026,12,19,12,tzinfo=timezone.utc),datetime(2026,12,20,12,tzinfo=timezone.utc)]:
             db=Mock()
             with patch.object(m,"now",return_value=closed),patch.object(m.requests,"post") as post:
                 with self.assertRaises(w.WindowClosed):
@@ -62,7 +62,7 @@ class AnalysisWindowTests(unittest.TestCase):
 
     def test_reservation_crossing_cutoff_does_not_send_request(self):
         from monitor import api_monitor as m
-        before=self.utc(12,19,59);after=self.utc(12,20)
+        before=self.utc(12,20,59);after=self.utc(12,21)
         db=Mock();db.call.return_value="reserve-test"
         with patch.object(m,"now",side_effect=[before,before,after]),patch.object(m,"MACRO_RESERVE",0),patch.object(m.requests,"post") as post:
             with self.assertRaises(w.WindowClosed):
@@ -73,7 +73,7 @@ class AnalysisWindowTests(unittest.TestCase):
 
     def test_night_collects_sources_without_paid_analysis_or_signal(self):
         from monitor import api_monitor as m
-        night=self.utc(12,20)
+        night=self.utc(12,21)
         db=Mock()
         roster=["AAPL"]
         fund={"roster":roster,"day":"2026-12-21","rows":[{"ticker":"AAPL","weight":1.0}]}

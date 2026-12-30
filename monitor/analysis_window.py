@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 WARSAW = ZoneInfo("Europe/Warsaw")
 START_HOUR = 9
-END_HOUR = 21
+END_HOUR = 22
 PAUSE_REASON = "OUTSIDE_ANALYSIS_WINDOW"
 HOLIDAY_REASON = "MARKET_HOLIDAY"
 # Shared published YM calendar; no external request or trading-day guess.

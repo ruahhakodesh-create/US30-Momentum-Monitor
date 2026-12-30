@@ -6,11 +6,16 @@ def utc(month, day, hour, minute):
     return datetime(2026,month,day,hour,minute,tzinfo=timezone.utc)
 
 class ScheduleTests(unittest.TestCase):
-    def test_exactly_12_market_slots_winter_and_summer(self):
+    def test_exactly_13_market_slots_winter_and_summer(self):
         for month,day in [(12,23),(7,22)]:
-            hours=[h for h in range(7,20) if due("market",utc(month,day,h,0))]
-            self.assertEqual(len(hours),12)
-            self.assertEqual(hours, list(range(8,20)) if month==12 else list(range(7,19)))
+            hours=[h for h in range(24) if due("market",utc(month,day,h,0))]
+            self.assertEqual(len(hours),13)
+            self.assertEqual(hours, list(range(8,21)) if month==12 else list(range(7,20)))
+    def test_final_market_slot_and_cutoff(self):
+        for month,day,hour in [(12,23,20),(7,22,19)]:
+            self.assertTrue(due("market",utc(month,day,hour,3)))
+            self.assertTrue(due("market",utc(month,day,hour,59)))
+            self.assertFalse(due("market",utc(month,day,hour+1,0)))
     def test_daily_starts_no_earlier_than_polish_1330(self):
         self.assertFalse(due("daily",utc(12,23,11,30)))
         self.assertTrue(due("daily",utc(12,23,12,30)))
