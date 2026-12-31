@@ -329,6 +329,7 @@ def plan_analysis(db,packet,docs,heads,fund,cursor,output_limit):
     prepared=m.prepare_api_request(db,MODEL,STAGE,PROMPT,packet,output_limit,response_schema=form)
     if prepared[-1]<=available:return packet,docs,heads,PROMPT,form,prepared,{}
     if available<overflow.FINAL_FLOOR:raise RuntimeError("API budget exhausted (insufficient final analysis reserve)")
+    cursor=cursor or {}  # no retained session sources on a full first packet
     active=set(cursor.get("retained_doc_keys",[]))
     blockers=set(cursor.get("retained_head_keys",[]))
     protected=[d["id"] for d in docs if d["key"] in active or any(
