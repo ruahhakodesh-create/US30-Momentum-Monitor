@@ -7,7 +7,7 @@ import json
 import re
 import uuid
 from .common import now, stamp, clean, NY
-from . import api_monitor as m, analysis_window as aw, sources, bls, macro_watch, impulse, directional_context, information_coverage, morning_weights, scoring
+from . import api_monitor as m, analysis_window as aw, sources, bls, macro_watch, impulse, directional_context, information_coverage, morning_weights, scoring, api_billing
 
 CYCLE="hourly_cycle"
 CACHE="hourly_document_cache_complete"
@@ -15,8 +15,12 @@ LAST="hourly_last_assessed"
 STAGE="hourly_analysis"
 VERSION="hourly_information_v1"
 TRUSTED_PUBLISHERS={"reuters","bloomberg","associated press","ap news","afp","financial times","wsj","the wall street journal","cnbc","the new york times","bbc news","the washington post","the globe and mail"}
-MAX_OUTPUT=12000
-INCREMENTAL_MAX_OUTPUT=10000
+# 18:02 on 31.12 hit the former 10k cap (9,048 visible + 952 reasoning).
+# Give the strict 30-company JSON sufficient room without changing model,
+# reasoning level or daily cap; actual billing is for tokens used only.
+MAX_OUTPUT=16000
+INCREMENTAL_MAX_OUTPUT=14000
+MIN_SAFE_OUTPUT=12000
 MODEL=m.SOL
 PACKET_VERSION="complete_source_sol_v6_independent"
 LEGACY_PACKET_VERSION="complete_source_sol_v5_active"
@@ -281,16 +285,20 @@ def pressure_change(previous,out,impact,weight_date):
     return {"previous_at":previous["asof"],"previous_net":old,"current_net":current,
             "delta":current-old,"changed_tickers":changed,"weights_changed":e.get("weight_date")!=weight_date}
 
-def schema(tickers,docs,headlines):
+def schema(tickers,docs,headlines,unchanged_fundamentals=False):
     string={"type":"string"}
     scores={"type":["integer","null"],"enum":[-3,-2,-1,0,1,2,3,None]}
     def enum(values):return {"type":"string","enum":values or ["NONE"]}
     def arr(items):return {"type":"array","items":items}
     def obj(p):return {"type":"object","properties":p,"required":list(p),"additionalProperties":False}
     ev=string;un=string  # validated locally; avoids huge dynamic enum for discovery-only IDs
-    row=obj({"f":scores,"d":scores,"c":scores,"fr":string,"dr":string,"cr":string,
-             "evidence":arr(ev),"impulse":{"anyOf":[ev,{"type":"null"}]},
-             "basis":enum(list(information_coverage.BASES)),"blockers":arr(un),"activity":enum(list(ACTIVITY))})
+    row_fields={"d":scores,"c":scores,"dr":string,"cr":string,
+                "evidence":arr(ev),"impulse":{"anyOf":[ev,{"type":"null"}]},
+                "basis":enum(list(information_coverage.BASES)),"blockers":arr(un),"activity":enum(list(ACTIVITY))}
+    # The validated fundamental grades and reasons already exist in the
+    # input; do not make the model pay to echo 30 unchanged pairs.
+    if not unchanged_fundamentals:row_fields={"f":scores,"fr":string,**row_fields}
+    row=obj(row_fields)
     root=obj({"direction":enum(["UP","DOWN","NEUTRAL","NO_DATA"]),"risk":enum(["LOW","ELEVATED","HIGH","UNKNOWN"]),
               "strength":enum(["WEAK","MODERATE","STRONG","UNKNOWN"]),
               "signal_basis":enum(["ACTIVE","PRESSURE_ONLY","UNRESOLVED"]),"signal_evidence":arr(ev),
@@ -307,12 +315,14 @@ PROMPT="""Jesteś analitykiem fundamentalnym indeksu DJIA. Celem jest określeni
 3. Dla każdej spółki oceń f (trwalsze tło fundamentalne), d (aktywny bieżący wpływ informacji) i c (ich wypadkową). Stosuj tę samą porządkową skalę bieżącej siły oddziaływania ekonomicznego na spółkę: ±1 słaby, ograniczony i udokumentowany wpływ; ±2 istotny, konkretny wpływ na oczekiwane wyniki, popyt, koszty, finansowanie lub premię za ryzyko; ±3 wyjątkowo silna, materialna zmiana oczekiwań/perspektyw o przekonującej podstawie. Znak określa kierunek. 0 oznacza brak netto nowego wpływu lub zrównoważone przesłanki, null istotną niewiedzę. Nie traktuj ocen jako procentów zwrotu. Nie przypisuj 2/3 na podstawie samego nagłówka, emocji, spadku kursu lub hipotetycznej możliwości.
    - f: oceń skalę i kierunek porównywalnych rewizji, zaskoczenie wynikami, zmianę rekomendacji i trwałość przesłanki. fr: krótki konkret liczbowy lub fakt oraz dlaczego uzasadnia tę kategorię siły.
    - d: to główna ocena presji na bieżącą sesję. Uwzględnij fundamenty f jako kontekst ekonomiczny: ekspozycję, zdolność absorpcji kosztów, oczekiwania istniejące przed zdarzeniem i wrażliwość na bieżący fakt. Jeżeli korzystne lub niekorzystne fundamenty rzeczywiście wzmacniają bądź amortyzują ten fakt, uzasadnij to w dr i oceń wynikający z tego faktyczny wpływ dziś. Nie dodawaj starego f do d ani nie przenoś znaku f automatycznie. Sam starszy konsensus EPS nie stanowi bieżącego impulsu. Jeśli wcześniejszy fundamentalny fakt nadal powoduje udokumentowane przeszacowanie oczekiwań, oceń jego aktualny wpływ w d tylko raz z cytatem. Dla KAŻDEJ spółki rozważ (a) rzeczywistą skalę ekonomiczną i kanał wpływu, (b) zaskoczenie względem oczekiwań sprzed publikacji, (c) nowość i aktualność zdarzenia, (d) możliwe wcześniejsze zdyskontowanie lub dalszą aktywność impulsu oraz (e) wrażliwość tej spółki na zdarzenie. dr: zwięzłe uzasadnienie siły uwzględniające te kryteria; gdy brak konsensusu/dowodu zdyskontowania, powiedz to, nie domyślaj się wartości. Znane oczekiwanie nie jest nowym szokiem. activity jest niezależną kontrolą aktualności: NEW_SURPRISE = udokumentowana nowa zmiana oczekiwań/polityki/wyniku, nie kolejny artykuł; CONTINUING_IMPACT = wcześniejsza informacja z konkretnym, nadal działającym mechanizmem (np. nowy etap wdrożenia lub wciąż niezrealizowana udokumentowana zmiana oczekiwań), nie sam fakt, że wiadomość była negatywna/pozytywna; oba wymagają cytowanego impulse i d niezerowego. KNOWN_NO_INCREMENT = cytowane źródło dokumentuje, że fakt był już znany/oczekiwany i nie zmienia przesłanki (d=0, c=f, NO_MATERIAL_IMPULSE); nie oznacza dowodu pełnego zdyskontowania w cenie. NO_MATERIAL_IMPULSE = brak materialnego aktywnego wpływu (d=0), OFFSET = udokumentowane równoważenie (d=0, VERIFIED_BALANCE), UNRESOLVED = niewiadoma (d=null). Nie utrzymuj d ±1 za samo potencjalne ryzyko, jeżeli nie możesz wskazać aktualnego konkretnego kanału i uzasadnienia resztkowego wpływu. Nie wprowadzaj oceny na podstawie samego kierunku ceny US30 CFD. Cena nie rozstrzyga stopnia zdyskontowania; wcześniejszy konsensus, guidance i treść faktu mają pierwszeństwo. Oddziel scenariusz, projekt czy komentarz od decyzji lub faktycznej zmiany oczekiwań. Nie kopiuj tego samego makro minus na wszystkie spółki: uzasadnij odrębny kanał i siłę ekspozycji każdej z nich; jeden szok może wpływać na kilka spółek, ale nie licz wielokrotnie tej samej historii ani jej w f i d bez uzasadnienia nowego wpływu.
-   - c: porównaj siłę f i d, nie stosuj stałych proporcji ani automatycznego dodawania punktów. Gdy d=0, c=f; gdy f=0, c=d. Gdy obie warstwy są zgodne, c ma ten sam znak, siłę co najmniej najsilniejszej, najwyżej 3 i najwyżej sumy obu; podbij siłę tylko przy rzeczywistym dodatkowym, niezależnym wpływie. Gdy warstwy są przeciwne, słabsza osłabia silniejszą: c ma znak silniejszej i niższą siłę niż ona, a równe przeciwne kategorie równoważą się (c=0). Jeśli relacji nie da się wiarygodnie rozstrzygnąć, c=null. cr: podaj co dominuje i dlaczego taka siła wypadkowa (nie powtarzaj dr). Wszystkie trzy przyczyny muszą być konkretne. Nie uwzględniaj w ocenach f/d/c wagi spółki: Python wykona ważenie. Ważona wypadkowa c to pomocnicza diagnostyka relacji horyzontów. Nie zastępuje ważonej presji bieżącej d i nie może mechanicznie odwrócić jej znaku. Brak nowego impulsu nie znosi tła, ale samo tło nie jest dowodem presji intraday.
+   - c: porównaj siłę f i d, nie stosuj stałych proporcji ani automatycznego dodawania punktów. Gdy d=0, c=f; gdy f=0, c=d. Gdy obie warstwy są zgodne, c ma ten sam znak, siłę co najmniej najsilniejszej, najwyżej 3 i najwyżej sumy obu; podbij siłę tylko przy rzeczywistym dodatkowym, niezależnym wpływie. Gdy warstwy są przeciwne, słabsza osłabia silniejszą: c ma znak silniejszej i niższą siłę niż ona, a równe przeciwne kategorie równoważą się (c=0). Jeśli relacji nie da się wiarygodnie rozstrzygnąć, c=null. cr: podaj co dominuje i dlaczego taka siła wypadkowa (nie powtarzaj dr). Przyczyny wymagające oceny AI muszą być konkretne; nie powtarzaj deterministycznych relacji w cr. Nie uwzględniaj w ocenach f/d/c wagi spółki: Python wykona ważenie. Ważona wypadkowa c to pomocnicza diagnostyka relacji horyzontów. Nie zastępuje ważonej presji bieżącej d i nie może mechanicznie odwrócić jej znaku. Brak nowego impulsu nie znosi tła, ale samo tło nie jest dowodem presji intraday.
 4. Źródła D: ORIGINAL_TEXT to pełny tekst rozpoznanej treści wydawcy lub dokumentu pierwotnego dostępny publicznie, SOURCE_EXTRACT to dostępny wyciąg źródłowy, PUBLISHER_HEADLINE to dokładny nagłówek i dostępny opis renomowanego wydawcy z feedu. Przejrzyj WSZYSTKIE materiały; żadna tematyka nie jest uprzednio odfiltrowana. Nie przeceniaj relacji o kursach, reklamy i opinie; sam oceń materialność i źródło. Wolno wykorzystać taki nagłówek jako przypisane wydawcy doniesienie o konkretnym zdarzeniu, nie jako niezależnie zweryfikowany fakt. Nie dopowiadaj szczegółów; oddziel relacje od decyzji, pogłosek i opinii. Przy niejasnym doniesieniu szukaj w paczce niezależnego potwierdzenia, inaczej zaznacz ryzyko. Nie licz wielokrotnie tej samej historii. Niższa pewność doniesienia nie oznacza zignorowania go. Każdy wykorzystany fakt: id, fakt po polsku do 100 znaków i dosłowny fragment text 20–100 znaków. Odwołania w evidence muszą istnieć w facts. Dla niezerowego d wskaż dominujący dokument impulse i VERIFIED_IMPULSE. Nie potrzebujesz odrębnego dokumentu dla każdej spółki, gdy ten sam rzeczywisty szok oddziałuje na wiele spółek. Nie powtarzaj jednego faktu w facts. H to nagłówek/opis bez pobranego oryginału, nie ustalone fakty. Wykorzystaj je do oceny pokrycia, identyfikacji istotnych zdarzeń i porównania z niezależnym doniesieniem lub tekstem D; nie ignoruj ich, ale nie przedstawiaj jako potwierdzonego faktu. Blockers tylko gdy KONKRETNY nowy, potencjalnie istotny nierozstrzygnięty fakt uniemożliwia ocenę netto tej spółki. Jeśli są wystarczające potwierdzone fakty, oceń ich wpływ i opisz inne ryzyko. Przy działających kanałach i braku materialnej nowej informacji: d=0, c=f, NO_MATERIAL_IMPULSE, blockers=[], impulse=null. To nie jest brak danych. Przy przeciwstawnych potwierdzonych faktach mogących się znosić: VERIFIED_BALANCE. UNKNOWN wyłącznie przy rzeczywistej luce albo nierozstrzygniętym ważnym fakcie: SOURCE_GAP, UNRESOLVED_FACT, AMBIGUOUS_EVIDENCE, d/c=null. Nie przyjmuj, że brak artykułu o spółce to brak danych.
 Paczka nie zawiera poprzednich ocen bieżących, kierunku indeksu, siły, ryzyka ani wypadkowej. Oceń d i c od nowa, niezależnie dla wszystkich 30 spółek. Nie próbuj odtwarzać ani zgadywać wcześniejszych ocen. W trybie INCREMENTAL zawiera WSZYSTKIE nowe i zmienione materiały oraz ponownie pełne dostępne dokumenty cytowane w dotychczasowych analizach tej sesji (w tym fakty przeciwne) i wcześniej nierozstrzygnięte tropy. Pozostałe identyczne, wcześniej przejrzane materiały pozostają w archiwum. Z samego braku nowego artykułu nie wnioskuj, że wcześniejszy wpływ nadal trwa; ustal go na podstawie daty i treści źródeł, oczekiwań i aktualnego mechanizmu ekonomicznego. Jeżeli companies.unchanged=true, pola f/fr zawierają wyłącznie zatwierdzone niezmienione tło fundamentalne; zachowaj f/fr, lecz nie wyprowadzaj z nich automatycznie d. Jeżeli otrzymałeś nowe dane fundamentalne, przeanalizuj je od nowa. Coverage pokazuje rzeczywiste dostępne i ograniczone kanały: COVERED oznacza alternatywną ścieżkę nasłuchu, nie kompletność wiadomości. Wpływ niejasnych materialnych faktów oraz brak odpowiedniego pokrycia oceń jako niewiadomą, nie jako neutralność. Sama awaria pojedynczego kanału nie dowodzi kierunku ani niewiedzy o konkretnym fakcie.
 
 5. market_reaction zawiera wyłącznie niezależne obserwacje orientacyjnego kursu US30 CFD OANDA z godzinowych odczytów obrazu (nie świece ani kontrakt YM) w ostatniej godzinie i od początku monitorowania w danym dniu, jeśli są dostępne. Oceń bieżący wpływ na podstawie faktów, a obserwację ceny wykorzystaj wyłącznie do sprawdzenia możliwego zdyskontowania i zgodności reakcji. Gdy rynek reaguje przeciwnie do ocenionej w tej analizie presji, przeanalizuj informacje przeciwne, zaskoczenie względem oczekiwań i wcześniejszą znajomość faktu. Nie zmieniaj kierunku wyłącznie na podstawie ceny, nie przypisuj ruchowi przyczyny bez źródła, nie dopowiadaj przyczyn. Gdy obserwacja jest niedostępna, zaznacz to. Python dopiero po przyjęciu nowej oceny porównuje ją z poprzednim wynikiem i reakcją od początku poprzedniej przewagi. W headline/reason opisuj bieżącą presję, nie jej domniemaną zmianę względem nieznanej wcześniejszej oceny.
-6. Podaj zwięzły wniosek dla indeksu: kierunek aktualnej presji informacyjnej (ważone d po uwzględnieniu kontekstu ekonomicznego f), najważniejsze przesłanki, czy tło fundamentalne je wspiera albo amortyzuje, odrębnie reakcję ceny i warunki zmiany. Nie zastępuj kierunku bieżącego bardziej dodatnim/ujemnym c, kursem US30 CFD, sympatią do sektora ani dawnym konsensusem. Python rozstrzyga znak ważonego d i sprawdza czy pełny możliwy wpływ nierozstrzygniętych spółek może zmienić ten znak. Brak materialnej nowej przewagi i rzeczywista równowaga nie są tym samym co brak informacji. Zachowaj słabą, ale udokumentowaną kierunkową presję w headline/reason, nawet gdy kwalifikacja aktywnego impulsu pozostaje neutralna. Pole direction wraz z signal_basis/strength dotyczy WYŁĄCZNIE dodatkowej kwalifikacji materialnego aktywnego impulsu: ACTIVE i UP/DOWN tylko gdy ważone d oraz konkretne, nadal aktywne, materialne dla indeksu fakty uzasadniają ten sam kierunek; signal_evidence zawiera ID rzeczywistych dokumentów D wskazanych jako impulse w ocenach o zgodnym d. Strength WEAK oznacza słabą presję (PRESSURE_ONLY i NEUTRAL w tej dodatkowej klasyfikacji); MODERATE/STRONG oznaczają udokumentowaną istotną/wyjątkową siłę aktualnego impulsu, a nie siłę długoterminowego tła. Nie wymagaj sztywnego progu punktowego. UNRESOLVED i NO_DATA przy istotnej niewiedzy o bieżącym wpływie. Brak aktywnego impulsu nie oznacza braku kierunku informacyjnego; jeśli brak jego materialnej kwalifikacji signal_evidence=[]. W headline i reason opisz aktualną presję oraz jej relację do tła, nie rekomendację transakcji. Nie dopasowuj oceny do ceny. Trzy krótkie powody dla każdej spółki: fr (do 100 znaków), dr (do 180 znaków), cr (do 100 znaków). Nie powtarzaj streszczeń. Zwięzłe podsumowania po polsku. Zwróć dokładnie 30 wierszy i wyłącznie JSON."""
+6. Podaj zwięzły wniosek dla indeksu: kierunek aktualnej presji informacyjnej (ważone d po uwzględnieniu kontekstu ekonomicznego f), najważniejsze przesłanki, czy tło fundamentalne je wspiera albo amortyzuje, odrębnie reakcję ceny i warunki zmiany. Nie zastępuj kierunku bieżącego bardziej dodatnim/ujemnym c, kursem US30 CFD, sympatią do sektora ani dawnym konsensusem. Python rozstrzyga znak ważonego d i sprawdza czy pełny możliwy wpływ nierozstrzygniętych spółek może zmienić ten znak. Brak materialnej nowej przewagi i rzeczywista równowaga nie są tym samym co brak informacji. Zachowaj słabą, ale udokumentowaną kierunkową presję w headline/reason, nawet gdy kwalifikacja aktywnego impulsu pozostaje neutralna. Pole direction wraz z signal_basis/strength dotyczy WYŁĄCZNIE dodatkowej kwalifikacji materialnego aktywnego impulsu: ACTIVE i UP/DOWN tylko gdy ważone d oraz konkretne, nadal aktywne, materialne dla indeksu fakty uzasadniają ten sam kierunek; signal_evidence zawiera ID rzeczywistych dokumentów D wskazanych jako impulse w ocenach o zgodnym d. Strength WEAK oznacza słabą presję (PRESSURE_ONLY i NEUTRAL w tej dodatkowej klasyfikacji); MODERATE/STRONG oznaczają udokumentowaną istotną/wyjątkową siłę aktualnego impulsu, a nie siłę długoterminowego tła. Nie wymagaj sztywnego progu punktowego. UNRESOLVED i NO_DATA przy istotnej niewiedzy o bieżącym wpływie. Brak aktywnego impulsu nie oznacza braku kierunku informacyjnego; jeśli brak jego materialnej kwalifikacji signal_evidence=[]. W headline i reason opisz aktualną presję oraz jej relację do tła, nie rekomendację transakcji. Nie dopasowuj oceny do ceny. Krótkie powody każdej spółki: dr (do 180 znaków), cr tylko gdy relacja wymaga oceny AI, fr (do 100 znaków) tylko gdy fundamenty nie są oznaczone unchanged. Nie powtarzaj streszczeń. Zwięzłe podsumowania po polsku. Zwróć dokładnie 30 wierszy i wyłącznie JSON."""
+
+OUTPUT_NOTE="""FORMAT ODPOWIEDZI: kompletne 30 wierszy oraz ich potrzebne cytaty są obowiązkowe. Nie powtarzaj treści źródeł poza dosłownymi krótkimi cytatami, nie wypisuj listy przejrzanych nieistotnych artykułów. Wszystkie odrębne materialne fakty użyte w ocenach, także przeciwne i niejednoznaczne, zachowaj; jeden dokument/fakt zapisuj tylko raz, w evidence odwołuj się do jego ID. dr: jeden precyzyjny kanał i powód bieżącej siły wraz z istotnym zastrzeżeniem, zwykle 80–140 znaków. Gdy relację c wylicza jednoznacznie Python (d=0, f=0, równe przeciwne oceny lub brak rozstrzygnięcia warstwy), w cr wpisz pusty tekst; kod doda wyjaśnienie. W pozostałych przypadkach podaj konkretną krótką przyczynę resztkowej siły. Gdy companies.unchanged=true, nie zwracaj f ani fr: używaj f/fr z wejścia i tylko oblicz d/c. Gdy fundamenty są nowe, zwróć także f/fr. Podsumowania: headline do 120 znaków, reason i daily_summary po maksymalnie 2–3 krótkie zdania, fundamental_summary i invalidation po jednym lub dwóch. Zachowaj wszystkie informacje potrzebne do uzasadnienia oceny, lecz nie powtarzaj tego samego w kilku polach. To dotyczy wyłącznie formatu odpowiedzi, przeczytaj całą paczkę wejściową."""
 
 OVERFLOW_NOTE="""Paczka po wstępnej selekcji: wszystkie zebrane wiersze z tej paczki
 zostały przeczytane przez model selekcyjny; wyłącznie jednoznacznie nieistotne
@@ -321,13 +331,36 @@ wiarygodności i obu horyzontów należy do Ciebie. Jeśli overflow_extract=true
 text zawiera sprawdzone dosłowne fragmenty oryginału, nie streszczenie.
 Nagłówki H nadal nie są potwierdzonymi faktami."""
 
+def fit_output_budget(prepared, available):
+    """Use full output headroom if affordable, otherwise the largest safe
+    response cap that fits the existing reservation. Never shrink source input
+    or retry a paid incomplete response. The input count excludes output cap.
+    """
+    if prepared[-1]<=available:return prepared
+    body,uncached,count,method,_=prepared
+    if not isinstance(body,dict) or not api_billing.is_count(count):return None
+    high=body.get("max_output_tokens")
+    if type(high) is not int or high<MIN_SAFE_OUTPUT:return None
+    low=MIN_SAFE_OUTPUT
+    reserve=lambda n:api_billing.reserve(MODEL,count,n,uncached=uncached)
+    if reserve(low)>available:return None
+    while low<high:
+        middle=(low+high+1)//2
+        if reserve(middle)<=available:low=middle
+        else:high=middle-1
+    return {**body,"max_output_tokens":low},uncached,count,method,reserve(low)
+
+
 def plan_analysis(db,packet,docs,heads,fund,cursor,output_limit):
     from . import overflow
     available=m.stage_remaining(db,STAGE,MODEL)
     if available<=0:raise RuntimeError("API budget exhausted (hourly analysis)")
-    form=schema(fund["roster"],docs,heads)
-    prepared=m.prepare_api_request(db,MODEL,STAGE,PROMPT,packet,output_limit,response_schema=form)
-    if prepared[-1]<=available:return packet,docs,heads,PROMPT,form,prepared,{}
+    unchanged=bool(packet["companies"].get("unchanged"))
+    form=schema(fund["roster"],docs,heads,unchanged)
+    prompt=PROMPT+"\n"+OUTPUT_NOTE
+    prepared=m.prepare_api_request(db,MODEL,STAGE,prompt,packet,output_limit,response_schema=form)
+    fitted=fit_output_budget(prepared,available)
+    if fitted:return packet,docs,heads,prompt,form,fitted,{}
     if available<overflow.FINAL_FLOOR:raise RuntimeError("API budget exhausted (insufficient final analysis reserve)")
     cursor=cursor or {}  # no retained session sources on a full first packet
     active=set(cursor.get("retained_doc_keys",[]))
@@ -336,17 +369,24 @@ def plan_analysis(db,packet,docs,heads,fund,cursor,output_limit):
         str(a.get("feed") or "").startswith(("sec_","official_","bls_","broad_fed","macro_release"))
         for a in d.get("aliases",[]))]+[x["id"] for x in heads if m.digest(x) in blockers]
     selected,selected_heads,extracts,stats=overflow.screen(db,docs,heads,fund["roster"],packet["session_start"],protected)
-    form=schema(fund["roster"],selected,selected_heads)
-    prompt=PROMPT+"\n"+OVERFLOW_NOTE
-    # Prefer full retained texts, only fall back to source excerpts when the
-    # exact cost of the full retained packet cannot be reserved.
+    form=schema(fund["roster"],selected,selected_heads,unchanged)
+    prompt=PROMPT+"\n"+OUTPUT_NOTE+"\n"+OVERFLOW_NOTE
+    # Existing exceptional budget fallback: no new filtering criteria.
     for mode, material in (("SCREENED_FULL",selected),("SCREENED_EXTRACTS",extracts)):
         candidate={**packet,"documents":pack_news(material),"headline_only":pack_news(selected_heads),
                    "overflow_screen":stats}
         prepared=m.prepare_api_request(db,MODEL,STAGE,prompt,candidate,output_limit,response_schema=form)
-        if prepared[-1]<=m.stage_remaining(db,STAGE,MODEL):
-            return candidate,selected,selected_heads,prompt,form,prepared,{**stats,"overflow_mode":mode}
+        fitted=fit_output_budget(prepared,m.stage_remaining(db,STAGE,MODEL))
+        if fitted:return candidate,selected,selected_heads,prompt,form,fitted,{**stats,"overflow_mode":mode}
     raise RuntimeError("API budget exhausted (screened packet still exceeds safe reserve)")
+
+
+def restore_unchanged_fundamentals(result,companies):
+    if companies.get("unchanged"):
+        for a in companies["rows"]:
+            result["rows"][a["ticker"]]["f"]=a["f"]
+            result["rows"][a["ticker"]]["fr"]=a["fr"]
+    return result
 
 def signed(value):
     if type(value) is not int or value not in range(-3,4):return "UNKNOWN",None
@@ -535,12 +575,9 @@ def run(db,runid,mode):
             report.update(screen_stats,packet_sent_bytes=len(json.dumps(packet,ensure_ascii=False,separators=(",",":")).encode()),
                           packet_documents=sum(d.get("source_kind") in ("ORIGINAL_TEXT","SOURCE_EXTRACT") for d in actual_docs),
                           packet_reports=sum(d.get("source_kind")=="PUBLISHER_HEADLINE" for d in actual_docs),packet_headlines=len(actual_heads),
-                          reserved_analysis=prepared[-1])
-            result,_=m.api_request(db,MODEL,STAGE,prompt,packet,output_limit,response_schema=form,prepared=prepared)
-            if packet["companies"].get("unchanged"):
-                for a in packet["companies"]["rows"]:
-                    result["rows"][a["ticker"]]["f"]=a["f"]
-                    result["rows"][a["ticker"]]["fr"]=a["fr"]
+                          reserved_analysis=prepared[-1],max_output_tokens=prepared[0]["max_output_tokens"])
+            result,_=m.api_request(db,MODEL,STAGE,prompt,packet,prepared[0]["max_output_tokens"],response_schema=form,prepared=prepared)
+            restore_unchanged_fundamentals(result,packet["companies"])
             out,w,impact,events,missing=normalize(result,fund,actual_docs,actual_heads,policy)
             change=pressure_change(previous,out,impact,fund["weight_date"])
             sid=m.digest([VERSION,SIGNAL_POLICY,slot(now()),h])
