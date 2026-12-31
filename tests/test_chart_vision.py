@@ -1,3 +1,4 @@
+import os
 import unittest
 from unittest.mock import Mock,patch
 from datetime import datetime,timezone,timedelta
@@ -5,6 +6,8 @@ from monitor import chart_vision as v,api_monitor as m,impulse
 
 class ChartVision(unittest.TestCase):
     def setUp(self):
+        env=patch.dict(os.environ,{"VERCEL_OIDC_TOKEN":"test-token"})
+        env.start();self.addCleanup(env.stop)
         self.at=datetime(2026,12,31,11,0,tzinfo=timezone.utc)
         self.good={"status":"OK","instrument":"US Wall St 30 · OANDA","price_label":"49 762,6",
                    "header_price":"49762,6","latest_local":"2026-12-31T11:58","uncertainty_minutes":2}
@@ -26,6 +29,12 @@ class ChartVision(unittest.TestCase):
         self.assertEqual(out["status"],"DASHBOARD_HTTP_403")
         api.api_request.assert_not_called()
         api.count_analysis_input.assert_not_called()
+
+    def test_missing_github_identity_never_calls_capture_or_ai(self):
+        api=Mock()
+        with patch.dict(os.environ,{"GITHUB_ACTIONS":"true","VERCEL_OIDC_TOKEN":""}),patch.object(v,"capture") as capture:
+            self.assertEqual(v.read(Mock(),api,self.at)["status"],"VISION_AUTH_UNAVAILABLE")
+        capture.assert_not_called();api.api_request.assert_not_called()
 
     def test_budgeted_request_contains_one_image(self):
         api=Mock();api.stage_remaining.return_value=.04
