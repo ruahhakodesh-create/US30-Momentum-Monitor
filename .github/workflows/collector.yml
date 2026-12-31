@@ -1,8 +1,5 @@
 name: US30 collector
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/collector.yml']
   workflow_dispatch:
     inputs:
       mode:
@@ -19,7 +16,6 @@ concurrency:
   cancel-in-progress: false
 jobs:
   collect:
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -97,37 +93,3 @@ jobs:
           VERCEL_OIDC_TOKEN: ${{ steps.dashboard_token.outputs.token }}
           MODE: ${{ steps.mode.outputs.mode }}
         run: python -m monitor.run --mode "$MODE"
-  chart_capture_probe:
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: pip
-      - run: python -m pip install -r requirements.txt
-      - run: python -m playwright install --with-deps chromium
-      - name: Authenticate private dashboard observation
-        id: dashboard_token
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const token = await core.getIDToken();
-            core.setSecret(token);
-            core.setOutput('token', token);
-      - name: Inspect screenshot privately with no inference
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
-          VERCEL_OIDC_TOKEN: ${{ steps.dashboard_token.outputs.token }}
-        run: |
-          python - <<'PY'
-          import base64
-          from monitor import chart_vision as c,sources
-          from monitor.common import DB
-          image,hover,t=c.capture()
-          sources.put(DB(),"chart_capture_diagnostic_20261231",{"at":t.isoformat(),"png":base64.b64encode(image).decode("ascii"),"hover":base64.b64encode(hover).decode("ascii") if hover else None})
-          print("PRIVATE_CHART_CAPTURE_OK",len(image),"cursor_image",bool(hover),flush=True)
-          PY
