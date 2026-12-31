@@ -127,8 +127,8 @@ class HourlyTests(unittest.TestCase):
         for original, row in zip(rows,packed["rows"]):
             decoded=dict(zip(packed["columns"],row))
             self.assertEqual({k:decoded[k] for k in h.compact_news(original)},h.compact_news(original))
-        self.assertEqual(h.MAX_OUTPUT,12000)
-        self.assertGreater(h.INCREMENTAL_MAX_OUTPUT,6000)
+        self.assertEqual(h.MAX_OUTPUT,16000)
+        self.assertEqual(h.INCREMENTAL_MAX_OUTPUT,14000)
     def test_all_new_and_changed_information_reaches_model(self):
         d={**self.docs[0],"aliases":[]}
         head={"id":"H1","title":"Anything from a source","url":"https://example.com/head","aliases":[]}
@@ -180,5 +180,35 @@ class HourlyTests(unittest.TestCase):
         self.assertTrue(h.pressure_change(prev,out,impact,"2026-12-23")["weights_changed"])
         self.assertEqual(prior_row["daily"],"NEUTRAL")
         self.assertIsNone(h.pressure_change(None,out,impact,"2026-12-23"))
+
+    def test_compact_schema_restores_unchanged_fundamentals_without_model_echo(self):
+        fields=h.schema(self.roster,self.docs,[],True)["schema"]["$defs"]["row"]["required"]
+        self.assertNotIn("f",fields);self.assertNotIn("fr",fields)
+        self.assertTrue(all(k in fields for k in ("d","c","dr","cr","evidence","impulse","activity","basis","blockers")))
+        full=h.schema(self.roster,self.docs,[])["schema"]["$defs"]["row"]["required"]
+        self.assertIn("f",full);self.assertIn("fr",full)
+        companies={"unchanged":True,"rows":[{"ticker":t,"f":1,"fr":"EPS +5%"} for t in self.roster]}
+        for row in self.result["rows"].values():row.pop("f");row.pop("fr")
+        result=h.restore_unchanged_fundamentals(self.result,companies)
+        out,w,impact,events,missing=h.normalize(result,self.fund,self.docs,[],self.policy)
+        self.assertEqual(len(out["assessments"]),30)
+        self.assertEqual(out["direction"],"DOWN")
+        self.assertTrue(all(a["fundamental_reason"]=="EPS +5%" for a in out["assessments"]))
+
+    def test_output_budget_uses_exact_input_and_never_undersizes(self):
+        # Actual 18:02 ledger: input 106502, former response exhausted 10k.
+        from monitor import api_billing
+        n=106502;limit=h.INCREMENTAL_MAX_OUTPUT
+        body={"max_output_tokens":limit,"input":"unchanged source evidence"}
+        prepared=(body,True,n,"provider_exact",api_billing.reserve(h.MODEL,n,limit,uncached=True))
+        self.assertEqual(h.fit_output_budget(prepared,.75),prepared)
+        # Fit an existing tighter reservation without dropping any input.
+        fitted=h.fit_output_budget(prepared,.35000)
+        self.assertGreaterEqual(fitted[0]["max_output_tokens"],h.MIN_SAFE_OUTPUT)
+        self.assertLess(fitted[0]["max_output_tokens"],limit)
+        self.assertEqual(fitted[0]["input"],body["input"])
+        self.assertLessEqual(fitted[-1],.35)
+        self.assertGreater(api_billing.reserve(h.MODEL,n,fitted[0]["max_output_tokens"]+1,uncached=True),.35)
+        self.assertIsNone(h.fit_output_budget(prepared,.30))
 
 if __name__=="__main__":unittest.main()
