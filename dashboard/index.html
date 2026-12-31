@@ -123,9 +123,9 @@ a:focus-visible,summary:focus-visible{outline:2px solid var(--green);outline-off
 </section>
 <section class="grid metrics" aria-label="Ocena obu horyzontów i ryzyko">
   <article class="card metric" id="fundCard" data-tone="gray"><span class="overline">Tło fundamentalne</span><p class="metric-value" id="fundValue">—</p><p class="metric-note" id="fundNote">Ważona ocena 30 spółek</p></article>
-  <article class="card metric" id="dailyCard" data-tone="gray"><span class="overline">Bieżące impulsy</span><p class="metric-value" id="dailyValue">—</p><p class="metric-note" id="dailyNote">Zweryfikowane wiadomości</p></article>
+  <article class="card metric" id="dailyCard" data-tone="gray"><span class="overline">Bieżące impulsy</span><p class="metric-value" id="dailyValue">—</p><p class="metric-note" id="dailyNote">Zweryfikowane wiadomości</p><p class="metric-note" id="pressureChangeNote" hidden></p></article>
   <article class="card metric" id="riskCard" data-tone="gray"><span class="overline">Niepewność oceny AI</span><p class="metric-value" id="riskValue">—</p><p class="metric-note">Nie oznacza prawdopodobieństwa odwrócenia ceny</p></article>
-  <article class="card metric" id="unknownCard" data-tone="gray"><span class="overline">Niepewność informacyjna</span><p class="metric-value number" id="unknownValue">—</p><p class="metric-note">Waga spółek z nierozstrzygniętym wpływem bieżącym</p></article>
+  <article class="card metric" id="unknownCard" data-tone="gray"><span class="overline">Nierozstrzygnięty wpływ</span><p class="metric-value number" id="unknownValue">—</p><p class="metric-note">Waga spółek z nierozstrzygniętym wpływem bieżącym; nie jest miarą kompletności źródeł</p></article>
 </section>
 <section class="grid second-row" aria-label="Potwierdzenie impulsu i monitoring">
   <article class="card impulse-card" id="impulseCard" data-tone="gray">
@@ -145,6 +145,7 @@ a:focus-visible,summary:focus-visible{outline:2px solid var(--green);outline-off
     <div class="wide"><span class="overline">Stan monitorowania</span><div class="status-line" id="monitorStatus" data-tone="gray" style="margin-top:6px"><span class="status-dot" aria-hidden="true"></span><span id="monitorValue" class="status-value">Oczekiwanie</span></div></div>
     <div><div class="fresh-label">Dostępne kanały spółek</div><div id="coverageValue" class="small-value">—</div><div id="coverageNote" class="status-detail">—</div></div>
     <div><div class="fresh-label" id="packetLabel">Informacje w paczce</div><div id="queueValue" class="small-value">—</div><div id="queueNote" class="status-detail">—</div></div>
+    <div class="wide" id="sourceLimitsCard" data-tone="gray"><div class="fresh-label">Ograniczenia źródłowe</div><div id="sourceLimitsValue" class="small-value" style="color:var(--tone,var(--gray))">—</div><div id="sourceLimitsNote" class="status-detail">Brak pomiaru ograniczeń kanałów</div></div>
     <p id="monitorNote" class="wide status-detail" hidden></p>
   </article>
 </section>
@@ -295,6 +296,12 @@ function makeView(data){
   const queueNote=hourly?number.format(run.packetReports??0)+' doniesień renomowanych wydawców · '+number.format(run.packetHeadlines??0)+' tropów bez potwierdzenia'+(run.packetPreviouslyAssessed?' · '+number.format(run.packetPreviouslyAssessed)+' wcześniej przeanalizowanych':'')+(run.screened?' · '+number.format(run.screened)+' przejrzanych w selekcji ('+number.format(run.screenedIrrelevant??0)+' nieistotnych)':'')+(run.packetOmitted?' · '+number.format(run.packetOmitted)+' poza paczką':''):queueN!==null&&queueP!==null?number.format(awaitingScreen)+' do selekcji · '+number.format(groups??queueP)+' do weryfikacji'+(groups!==null&&groups!==queueP?' ('+number.format(queueP)+' nagłówków)':'')+(quotaWait?' · '+number.format(quotaWait)+' czeka na limit wyszukiwania':'')+(watchCount!==null?' · '+number.format(watchCount)+' obserwowanych':'')+(unconfirmed!==null?' · '+number.format(unconfirmed)+' niepotwierdzonych':''):'Brak aktualnego pomiaru';
   const coverageValue=coverage&&nonnegative(coverage.covered_count)!==null&&coverage.covered_count<=30?coverage.covered_count+'/30':'—';
   const coverageNote=coverage?.source_gap_tickers?.length?'Luki: '+coverage.source_gap_tickers.join(', '):coverageValue!=='—'?'Pokrycie kanałów, nie kompletność wiadomości':'Brak aktualnego pomiaru';
+  const limited=coverage?.source_limit_method==='measured_channel_redundancy_v1'&&validFraction(coverage.limited_channel_weight)&&Array.isArray(coverage.limited_channel_tickers);
+  const sourceLimitsValue=limited?percent.format(coverage.limited_channel_weight):'—';
+  const sourceLimitsTone=limited&&coverage.limited_channel_weight>0?'red':'gray';
+  const sourceLimitsNote=limited?(coverage.limited_channel_tickers.length+'/30 spółek z co najmniej jednym niedostępnym lub nieświeżym kanałem (udział w wadze indeksu). '+
+    (validFraction(coverage.source_gap_weight)?'Brak wymaganej alternatywnej ścieżki: '+percent.format(coverage.source_gap_weight)+'. ':'')+
+    (Array.isArray(coverage.broad_limited_channels)&&coverage.broad_limited_channels.length?'Kanały ogólnorynkowe z ograniczeniami: '+coverage.broad_limited_channels.length+'. ':'')+'Nie jest to procent brakujących wiadomości.'):'Brak pomiaru ograniczeń kanałów';
   const materialityNote=run?.analysis==='UNCHANGED_PACKET'?'Paczka bez zmian — nie wywołano AI.':run?.analysis==='NO_SOURCE_DATA'?'Brak danych źródłowych — nie wywołano AI.':run?.analysis==='MATERIALITY_HOLD'?(run.materiality?.reason||'Nie stwierdzono materialnej zmiany.'):
     run?.analysis==='NO_NEW_MATERIAL_INFORMATION'?'W ostatnim sprawdzeniu nie wykryto nowej materialnej, zweryfikowanej informacji.':
     run?.analysis==='MATERIALITY_SOL_RETRY_LIMIT'?'Wstrzymano ponowienia tej samej analizy po dwóch błędach.':'';
@@ -312,7 +319,7 @@ function makeView(data){
     unknown:hasContext&&validFraction(c.unknown_weight)?percent.format(c.unknown_weight):'—',
     impulseValue,impulseTone:invalid?'gray':tone(active),impulseNote,
     quote:q,quoteTime:q==='—'?(quote?.status?'Odczyt wykresu niedostępny · '+quote.status:'Oczekiwanie na odczyt wykresu'):formatDate(quote.bar_end)+' · odczyt obrazu · dane orientacyjne',
-    status,statusTone,notice,noticeTone,coverageValue,coverageNote,queueLabel:hourly?'Dokumenty źródłowe':'Oczekujące informacje',queueValue,queueNote,materialityNote,
+    status,statusTone,notice,noticeTone,coverageValue,coverageNote,sourceLimitsValue,sourceLimitsTone,sourceLimitsNote,pressureChangeNote:"",queueLabel:hourly?'Dokumenty źródłowe':'Oczekujące informacje',queueValue,queueNote,materialityNote,
     checkedAt:formatDate(run?.at),analysisAt:formatDate(c?.analysis_at||latest?.analysisAsOf||latest?.asof),
     weightDate:/^\d{4}-\d{2}-\d{2}/.test(run?.weightDate||'')?'Wagi: zamknięcie '+run.weightDate.slice(8,10)+'.'+run.weightDate.slice(5,7)+'.'+run.weightDate.slice(0,4):'Wagi: —',
     latest,macro:data?.macro?.upcoming?.[0]||null,serverTime:formatDate(data?.serverTime),
@@ -331,6 +338,11 @@ function makeView(data){
     const pressureOnly=c.signal_basis==='PRESSURE_ONLY';
     view.fundNote=scoreText(c.scores?.fundamental)+' · tło 30 spółek';
     view.dailyNote=scoreText(c.scores?.daily)+' · bieżący wpływ w kontekście fundamentów';
+    const change=c.pressure_change;
+    if(current&&c.assessment_method==='independent_source_v1'&&typeof change?.delta==='number'&&Number.isFinite(change.delta)&&Array.isArray(change.changed_tickers)){
+      const same=Math.round(change.delta*10000)===0;
+      view.pressureChangeNote='Od '+formatDate(change.previous_at)+': '+(same?'bilans bez zmiany':signedPercent.format(change.delta*100)+' pkt')+' · '+change.changed_tickers.length+'/30 zmienionych ocen'+(change.weights_changed?' · zmiana wag':'')+'.';
+    }
     const known=c.session_known_direction||dailyKnown;
     const balance=['UP','DOWN'].includes(known)?'Znana presja '+(known==='UP'?'wzrostowa':'spadkowa')+': '+scoreText(c.scores?.daily)+'. ':'Bilans bieżący: '+scoreText(c.scores?.daily)+'. ';
     view.directionTitle='KIERUNEK BIEŻĄCEJ PRESJI INFORMACYJNEJ';
@@ -375,11 +387,11 @@ function render(data){
   setText('confirmationLabel',v.confirmationLabel);setText('confirmationValue',v.confirmationValue);setTone('confirmation',v.confirmationTone);
   setText('verdictValue',v.verdict);setText('verdictNote',v.verdictNote);setTone('verdict',v.verdictTone);
   setText('fundValue',v.fundamental);setTone('fundCard',v.fundTone);setText('fundNote',v.fundNote);
-  setText('dailyValue',v.daily);setText('dailyNote',v.dailyNote);setTone('dailyCard',v.dailyTone);
+  setText('dailyValue',v.daily);setText('dailyNote',v.dailyNote);setTone('dailyCard',v.dailyTone);setText('pressureChangeNote',v.pressureChangeNote);$('pressureChangeNote').hidden=!v.pressureChangeNote;
   setText('riskValue',v.risk);setTone('riskCard',v.riskTone);setText('unknownValue',v.unknown);
   setText('impulseTitle',v.impulseTitle);setText('impulseValue',v.impulseValue);setText('impulseNote',v.impulseNote);setTone('impulseCard',v.impulseTone);
   setText('monitorValue',v.status);setTone('monitorStatus',v.statusTone);
-  setText('coverageValue',v.coverageValue);setText('coverageNote',v.coverageNote);
+  setText('coverageValue',v.coverageValue);setText('coverageNote',v.coverageNote);setText('sourceLimitsValue',v.sourceLimitsValue);setText('sourceLimitsNote',v.sourceLimitsNote);setTone('sourceLimitsCard',v.sourceLimitsTone);
   setText('packetLabel',v.queueLabel);setText('queueValue',v.queueValue);setText('queueNote',v.queueNote);
   setText('monitorNote',v.materialityNote);$('monitorNote').hidden=!v.materialityNote;
   setText('checkedAt',v.checkedAt);setText('analysisAt',v.analysisAt);setText('weightDate',v.weightDate);
