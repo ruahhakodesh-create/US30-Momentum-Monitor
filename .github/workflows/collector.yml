@@ -1,8 +1,5 @@
 name: US30 collector
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/collector.yml']
   workflow_dispatch:
     inputs:
       mode:
@@ -19,7 +16,6 @@ concurrency:
   cancel-in-progress: false
 jobs:
   collect:
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -97,48 +93,3 @@ jobs:
           VERCEL_OIDC_TOKEN: ${{ steps.dashboard_token.outputs.token }}
           MODE: ${{ steps.mode.outputs.mode }}
         run: python -m monitor.run --mode "$MODE"
-  chart_capture_probe:
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: pip
-      - run: python -m pip install -r requirements.txt pillow
-      - run: python -m playwright install --with-deps chromium
-      - name: Authenticate private dashboard observation
-        id: dashboard_token
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const token = await core.getIDToken();
-            core.setSecret(token);
-            core.setOutput('token', token);
-      - name: Verify corrected screenshot input with free token count only
-        env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          VERCEL_OIDC_TOKEN: ${{ steps.dashboard_token.outputs.token }}
-        run: |
-          python - <<'PY'
-          from monitor import chart_vision as c, api_monitor as api
-          from monitor.common import now
-          class FreeOnlyProbe:
-              @staticmethod
-              def stage_remaining(*args):return .04
-              @staticmethod
-              def count_analysis_input(body):
-                  assert "json" in body["input"][0]["content"][0]["text"].lower()
-                  n=api.count_analysis_input(body)
-                  print("CHART_FREE_INPUT_COUNT",n,flush=True)
-                  assert n is not None, "Corrected screenshot input was rejected"
-                  return n
-              @staticmethod
-              def api_request(*args,**kwargs):
-                  print("CHART_INPUT_ACCEPTED",kwargs["prepared"][2],kwargs["prepared"][4],flush=True)
-                  # No Responses inference, no budget or database access.
-                  return {"status":"NO_DATA"},set()
-          print("PROBE_RESULT",c.read(None,FreeOnlyProbe(),now()),flush=True)
-          PY
