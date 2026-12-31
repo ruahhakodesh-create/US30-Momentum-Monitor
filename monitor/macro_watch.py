@@ -33,6 +33,20 @@ EIA_OIL_REPORT="https://www.eia.gov/petroleum/supply/weekly/"
 EIA_SCHEDULES={"EIA_GAS":"https://ir.eia.gov/ngs/schedule.html","EIA_OIL":"https://www.eia.gov/petroleum/supply/weekly/schedule.php"}
 BEA_SCHEDULE="https://www.bea.gov/news/schedule"
 FED_CAL="https://www.federalreserve.gov/newsevents/calendar.htm"
+DOL_CAL="https://oui.doleta.gov/unemploy/archive.asp"
+DOL_CAL_ALT="https://oui.doleta.gov/unemploy/claims_arch.asp"
+DOL_LATEST="https://www.dol.gov/ui/data.pdf"
+DOL_HOSTS={"oui.doleta.gov","www.dol.gov","dol.gov"}
+DOL_GROUP="DOL_CLAIMS"
+FRED_DOL_RELEASE="https://fred.stlouisfed.org/release?rid=180"
+# Official DOL archive publication rule and complete listed exceptions,
+# verified 2026-12-31. Use only if live DOL and FRED calendars are unavailable,
+# and never extrapolate past 2027. Source: DOL_CAL.
+DOL_VERIFIED_EXCEPTIONS={
+    date(2026,11,26):date(2026,11,25),date(2026,12,24):date(2026,12,23),
+    date(2027,11,11):date(2027,11,10),date(2027,11,25):date(2027,11,24),
+}
+DOL_RULE_VALID_THROUGH=date(2027,12,31)
 KEY="macro_release_watch"
 CAL_KEY="macro_watch_calendar"
 DATE_RE=r"(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},\s+\d{4}"
@@ -41,7 +55,7 @@ SLOTS=("08:30","10:00","10:30","12:00","14:00")
 UA={"User-Agent":"US30 macro research monitor (official public release polling)","Accept":"*/*","Cache-Control":"no-cache"}
 MAX_BYTES=3_000_000
 
-def get(url,hosts=None):
+def get(url,hosts=None,binary=False):
     """Only public official endpoints; never log redirected signed URLs."""
     allowed=set(hosts or [urlsplit(url).hostname])
     try:
@@ -59,6 +73,7 @@ def get(url,hosts=None):
                 for chunk in r.iter_content(65536):
                     raw.extend(chunk)
                     if len(raw)>MAX_BYTES:return None,"RESPONSE_TOO_LARGE"
+                if binary:return bytes(raw),"OK"
                 return bytes(raw).decode("utf-8-sig" if bytes(raw).startswith(b"\xef\xbb\xbf") else (r.encoding or "utf-8"),errors="replace"),"OK"
         return None,"REDIRECT_LIMIT"
     except Exception as e:return None,type(e).__name__
@@ -113,6 +128,131 @@ def bls_calendar(at):
                 if not modified_day or (local.date()-modified_day).days>60:return rows,"STALE_MIRROR"
             return rows,"OK"
     return [],"UNAVAILABLE"
+
+def dol_calendar_live(at):
+    """DOL publishes a weekly Thursday rule + explicit holiday exceptions."""
+    local=at.astimezone(NY).date();status="UNAVAILABLE"
+    for url in (DOL_CAL,DOL_CAL_ALT):
+        html,status=get(url,DOL_HOSTS)
+        if not html:continue
+        soup=plain(html);body=" ".join(soup.stripped_strings)
+        if not re.search(r"published each week on Thursday.{0,70}8:30\s*a\.?m",body,re.I) or not re.search(r"Exceptions to this schedule",body,re.I):
+            status="UNPARSED";continue
+        exceptions={};invalid=False;valid=0
+        for tr in soup.select("tr"):
+            cells=[" ".join(x.stripped_strings) for x in tr.find_all(["td","th"])]
+            if len(cells)<2:continue
+            raw=re.sub(r"(?<=\d)(?:st|nd|rd|th)\b","",cells[0],flags=re.I)
+            if not re.search(DATE_RE,raw,re.I):continue
+            day=parse_day(raw);when=dt_et(day,cells[1]) if day else None
+            if not when:invalid=True;continue
+            # Map an exception to its corresponding regular Thursday.
+            thursday=day+timedelta(days=(3-day.weekday()+3)%7-3)
+            exceptions[thursday]=when;valid+=1
+        if invalid or not valid:
+            status="UNPARSED_EXCEPTIONS";continue
+        # Do not silently use a stale list of holiday exceptions.
+        if not any(t.year>=local.year for t in exceptions):
+            status="STALE_SCHEDULE";continue
+        rows=[]
+        for offset in range(-4,19):
+            day=local+timedelta(days=offset)
+            if day.weekday()!=3:continue
+            when=exceptions.get(day,event_at(day,"08:30"))
+            if local-timedelta(days=3)<=when.date()<=local+timedelta(days=14):
+                rows.append(calendar_row(DOL_GROUP,"US initial / continuing jobless claims",when,url))
+        return rows,"OK"
+    return [],status
+
+
+def dol_calendar(at):
+    rows,status=dol_calendar_live(at)
+    if status=="OK":return rows,status
+    local=at.astimezone(NY).date();start=local-timedelta(days=3);end=local+timedelta(days=14)
+    # Existing free FRED key; only dates, with the publisher's documented
+    # 08:30 Eastern time. No credential in logs, source links or database.
+    key=os.getenv("FRED_API_KEY","").strip()
+    if key:
+        try:
+            r=requests.get("https://api.stlouisfed.org/fred/release/dates",params={"release_id":180,"api_key":key,
+                "file_type":"json","sort_order":"desc","include_release_dates_with_no_data":"true","limit":200},timeout=(4,9),allow_redirects=False)
+            if r.status_code==200:
+                dates={date.fromisoformat(x["date"]) for x in r.json()["release_dates"] if int(x["release_id"])==180}
+                dates=sorted(d for d in dates if start<=d<=end)
+                if any(d>local for d in dates):
+                    return [{**calendar_row(DOL_GROUP,"US initial / continuing jobless claims",event_at(d,"08:30"),FRED_DOL_RELEASE),"time_source":DOL_CAL} for d in dates],"FRED_DATES"
+        except Exception:pass
+    # DOL's published rule/exception snapshot, not an inferred date; expose
+    # degraded status and refresh on the normal calendar cadence.
+    if start>=date(2026,1,1) and local<=DOL_RULE_VALID_THROUGH:
+        dates=[]
+        for offset in range(-4,19):
+            thu=local+timedelta(days=offset)
+            if thu.weekday()!=3 or thu>DOL_RULE_VALID_THROUGH:continue
+            d=DOL_VERIFIED_EXCEPTIONS.get(thu,thu)
+            if start<=d<=end:dates.append(d)
+        return [{**calendar_row(DOL_GROUP,"US initial / continuing jobless claims",event_at(d,"08:30"),DOL_CAL),"schedule_snapshot_date":"2026-12-31"} for d in dates],"DOL_RULE_SNAPSHOT"
+    return [],status
+
+
+def dol_archive(day):
+    return f"https://oui.doleta.gov/press/{day:%Y}/{day:%m%d%y}.pdf"
+
+
+def extract_dol(text,target,at,url):
+    text=" ".join(text.split())
+    embargo=re.search(r"embargoed\s+until.{0,220}?("+DATE_RE+r")",text,re.I)
+    if not embargo:return None
+    day=parse_day(embargo.group(1));when=dt_et(day,embargo.group()) if day else None
+    if not when or abs((when-target).total_seconds())>60 or when>at:return None
+    header=re.search(r"UNEMPLOYMENT INSURANCE WEEKLY CLAIMS\s+SEASONALLY ADJUSTED DATA",text,re.I)
+    if not header:return None
+    summary=re.split(r"\bUNADJUSTED DATA\b|\bADVANCE STATE CLAIMS\b",text[header.start():],maxsplit=1,flags=re.I)[0]
+    initial=re.search(r"week ending\s+([A-Za-z]+\s+\d{1,2})(?:,\s*\d{4})?,?\s+the advance figure for seasonally adjusted initial claims was\s+([\d,]+)",summary,re.I)
+    if not initial or not re.search(r"number for seasonally adjusted insured unemployment.*?was\s+[\d,]+",summary,re.I):return None
+    # Derive the reference year from the verified release date (New Year rollover).
+    try:
+        ref=datetime.strptime(initial[1]+f", {day.year}","%B %d, %Y").date()
+        if ref>day:ref=ref.replace(year=day.year-1)
+    except ValueError:return None
+    if not 0<=(day-ref).days<=10:return None
+    return {"title":"US unemployment insurance weekly claims — "+day.isoformat(),"url":url,"excerpt":summary[:8500],
+            "publication_time":when.isoformat(),"publication_precision":"TIMESTAMP","reference_period":ref.isoformat()}
+
+
+def get_dol(target,at):
+    from pypdf import PdfReader
+    statuses=[];day=target.astimezone(NY).date()
+    if target>at:return [],"BEFORE_RELEASE"
+    for url in (dol_archive(day),DOL_LATEST):
+        raw,status=get(url,DOL_HOSTS,binary=True)
+        if not raw:statuses.append(status);continue
+        try:
+            if not raw.startswith(b"%PDF-"):raise ValueError("Not a PDF")
+            pdf=PdfReader(io.BytesIO(raw))
+            text="\n".join((page.extract_text() or "") for page in pdf.pages[:2])
+            doc=extract_dol(text,target,at,url)
+        except Exception as e:statuses.append(type(e).__name__);continue
+        if doc:return [doc],"OK"
+        statuses.append("NOT_CURRENT_RELEASE")
+    return [],";".join(statuses)
+
+
+def dol_event_id(target):
+    return hashlib.sha256(json.dumps([DOL_GROUP,target.astimezone(NY).date().isoformat()],sort_keys=True).encode()).hexdigest()
+
+
+def dol_due(cal,at):
+    """Capture today's release even if a scheduled hourly run was delayed."""
+    local=at.astimezone(NY);today=local.date()
+    rows=[r for r in cal.get("entries",[]) if r.get("group")==DOL_GROUP
+          and (t:=datetime.fromisoformat(r["scheduled_at"])).astimezone(NY).date()==today and t<=at]
+    # If the calendar is unavailable, probe only; a matching embargo timestamp
+    # in the actual official PDF is still mandatory. Do not invent a calendar item.
+    if not rows and cal.get("health",{}).get("DOL") not in ("OK","FRED_DATES","DOL_RULE_SNAPSHOT") and local.weekday() in (2,3,4) and local.time()>=time(8,30):
+        rows=[{**calendar_row(DOL_GROUP,"US jobless claims release probe",event_at(today,"08:30"),None),"probe_only":True}]
+    return rows
+
 
 def bea_calendar(at):
     html,status=get(BEA_SCHEDULE)
@@ -214,9 +354,9 @@ def calendar(db,at,refresh=False):
     prior=sources.state(db,CAL_KEY)
     try:
         age=(at-datetime.fromisoformat(prior["at"])).total_seconds()
-        if not refresh and 0<=age<4*3600:return prior
+        if not refresh and 0<=age<4*3600 and "DOL" in prior.get("health",{}):return prior
     except (KeyError,ValueError,TypeError):pass
-    funcs={"BLS":bls_calendar,"BEA":bea_calendar,"CENSUS":census_calendar,
+    funcs={"DOL":dol_calendar,"BLS":bls_calendar,"BEA":bea_calendar,"CENSUS":census_calendar,
            "EIA_OIL":lambda t:eia_calendar(t,"EIA_OIL"),"EIA_GAS":lambda t:eia_calendar(t,"EIA_GAS"),"FED":fed_calendar}
     rows=[];health={}
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
@@ -245,6 +385,7 @@ def window(at,cal):
     # claim that every day is an FOMC day.
     fallback=[]
     if slot in ("08:30","10:00"):
+        if slot=="08:30" and loc.weekday() in (2,3,4) and health.get("DOL") not in ("OK","FRED_DATES","DOL_RULE_SNAPSHOT"):fallback.append(DOL_GROUP)
         if health.get("BLS")!="OK":
             fallback.extend("BLS_"+k for k in (("CPI","PPI","JOBS","ECI","PRODUCTIVITY") if slot=="08:30" else ("JOLTS",)))
         if health.get("BEA")!="OK" and slot=="08:30":fallback.append("BEA")
@@ -372,6 +513,7 @@ def parse_eia_oil(text,target,at,scheduled):
             "publication_time":None,"publication_precision":"API_OBSERVED_AT","reference_period":ref.isoformat()}
 
 def probe(group,target,scheduled,at):
+    if group==DOL_GROUP:return get_dol(target,at)
     if group.startswith("BLS_"):
         d,status=get_bls(group,target,at);return ([d] if d else []),status
     if group in FEEDS:return feed_docs(group,target,at)
@@ -394,6 +536,7 @@ def as_event(group,doc,target,at,scheduled):
     # BLS API revisions have their own distinct transition identifiers.
     identity=[group,doc.get("reference_period")] if group in ("EIA_OIL","EIA_GAS") and doc.get("reference_period") else [group,doc["url"],doc.get("reference_period"),doc.get("publication_time"),doc["title"]]
     uid=hashlib.sha256(json.dumps(identity,sort_keys=True).encode()).hexdigest()
+    if group==DOL_GROUP:uid=dol_event_id(target)
     published=doc.get("publication_time") or at.isoformat()
     evidence={**doc,"group":group,"scheduled_at":target.isoformat(),"schedule_source":scheduled.get("source"),
               "observed_at":at.isoformat(),"origin":"DIRECT_MACRO_RELEASE","schedule_confirmed":not scheduled.get("probe_only",False)}
@@ -407,6 +550,9 @@ def direct_evidence(row):
     if p.get("feed")!="macro_release" or p.get("source_type")!="OFFICIAL" or not isinstance(e,dict):return []
     g=e.get("group");u=e.get("url");host=urlsplit(u or "").hostname
     valid=(g in HOSTS and host in HOSTS[g]) or (str(g).startswith("BLS_") and host in BLS_HOSTS) or (g=="EIA_GAS" and u==EIA_GAS) or (g=="EIA_OIL" and u in (EIA_OIL,EIA_OIL_CSV))
+    if g==DOL_GROUP:
+        try:valid=u in (DOL_LATEST,dol_archive(datetime.fromisoformat(e["publication_time"]).astimezone(NY).date()))
+        except (ValueError,TypeError,KeyError):valid=False
     if not valid or not e.get("excerpt") or e.get("origin")!="DIRECT_MACRO_RELEASE":return []
     try:
         observed=datetime.fromisoformat(e["observed_at"])
@@ -485,7 +631,7 @@ def main():
     a=parser.parse_args()
     if a.probe:
         at=now()
-        for name,f in (("BLS",bls_calendar),("BEA",bea_calendar),("CENSUS",census_calendar),("FED",fed_calendar),("EIA_OIL",lambda t:eia_calendar(t,"EIA_OIL")),("EIA_GAS",lambda t:eia_calendar(t,"EIA_GAS"))):
+        for name,f in (("DOL",dol_calendar),("BLS",bls_calendar),("BEA",bea_calendar),("CENSUS",census_calendar),("FED",fed_calendar),("EIA_OIL",lambda t:eia_calendar(t,"EIA_OIL")),("EIA_GAS",lambda t:eia_calendar(t,"EIA_GAS"))):
             rows,status=f(at)
             upcoming=[r for r in rows if at<=datetime.fromisoformat(r["scheduled_at"])<=at+timedelta(days=7)]
             print("CALENDAR",name,status,json.dumps(upcoming,ensure_ascii=False),flush=True)
