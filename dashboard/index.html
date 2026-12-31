@@ -55,8 +55,16 @@ h1{font-size:clamp(29px,4.6vw,43px);font-weight:770;line-height:1.04;letter-spac
 .metric-value{font-size:clamp(21px,2.45vw,30px);line-height:1.12;letter-spacing:-.035em;font-weight:730;color:var(--tone,var(--gray));margin:12px 0 5px;overflow-wrap:anywhere}
 .metric-value.number{font-size:clamp(32px,4vw,44px)}
 .metric-note{color:var(--muted);font-size:12px;line-height:1.35}
-.second-row{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);margin-top:14px;align-items:stretch}
-.impulse-card{display:flex;flex-direction:column;justify-content:center;min-height:122px}
+.second-row{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);margin-top:14px;align-items:stretch}
+.impulse-card{display:flex;flex-direction:column;justify-content:flex-start;gap:12px;min-height:122px}
+.market-widget{min-width:0;height:310px;overflow:hidden;border:1px solid var(--border);border-radius:8px;background:#131722}
+.market-widget .tradingview-widget-container{height:100%;width:100%}
+.market-widget .tradingview-widget-container__widget{height:calc(100% - 24px);width:100%}
+.market-widget .tradingview-widget-copyright{height:24px;padding:2px 6px;font-size:11px;text-align:center;line-height:20px}
+.market-widget .tradingview-widget-copyright a{color:var(--muted)}
+.reaction-summary{padding-top:10px;border-top:1px solid var(--border)}
+.reaction-summary .metric-value{font-size:clamp(16px,2vw,22px);margin:5px 0}
+@media(max-width:550px){.market-widget{height:270px}}
 .monitor-card{display:grid;grid-template-columns:1fr 1fr;gap:12px 20px;align-items:center}
 .monitor-card .wide{grid-column:1/-1}
 .status-line{display:flex;align-items:center;gap:9px;min-width:0}
@@ -120,7 +128,19 @@ a:focus-visible,summary:focus-visible{outline:2px solid var(--green);outline-off
   <article class="card metric" id="unknownCard" data-tone="gray"><span class="overline">Niepewność informacyjna</span><p class="metric-value number" id="unknownValue">—</p><p class="metric-note">Waga spółek z nierozstrzygniętym wpływem bieżącym</p></article>
 </section>
 <section class="grid second-row" aria-label="Potwierdzenie impulsu i monitoring">
-  <article class="card impulse-card" id="impulseCard" data-tone="gray"><span class="overline" id="impulseTitle">Potwierdzony aktywny impuls</span><p id="impulseValue" class="metric-value">—</p><p id="impulseNote" class="metric-note">Oczekiwanie na dane</p></article>
+  <article class="card impulse-card" id="impulseCard" data-tone="gray">
+    <div><span class="overline">Wykres rynku · US30 CFD (OANDA)</span><p class="metric-note">Niezależna wizualizacja · nie jest notowaniem kontraktu YM.</p></div>
+    <div class="market-widget">
+      <!-- TradingView Widget BEGIN -->
+      <div class="tradingview-widget-container">
+        <div class="tradingview-widget-container__widget"></div>
+        <div class="tradingview-widget-copyright"><a href="https://www.tradingview.com/symbols/OANDA-US30USD/" rel="noopener nofollow" target="_blank">US30USD na TradingView</a></div>
+        <script type="text/javascript" src="https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js" async>{"autosize":true,"symbol":"OANDA:US30USD","interval":"5","timezone":"Europe/Warsaw","theme":"dark","style":"2","locale":"pl","allow_symbol_change":false,"enable_publishing":false,"hide_top_toolbar":true,"hide_side_toolbar":true,"hide_volume":true,"calendar":false,"range":"1D","support_host":"https://www.tradingview.com"}</script>
+      </div>
+      <!-- TradingView Widget END -->
+    </div>
+    <div class="reaction-summary"><span class="overline" id="impulseTitle">Weryfikacja reakcji rynku</span><p id="impulseValue" class="metric-value">—</p><p id="impulseNote" class="metric-note">Oczekiwanie na dane</p></div>
+  </article>
   <article class="card monitor-card">
     <div class="wide"><span class="overline">Stan monitorowania</span><div class="status-line" id="monitorStatus" data-tone="gray" style="margin-top:6px"><span class="status-dot" aria-hidden="true"></span><span id="monitorValue" class="status-value">Oczekiwanie</span></div></div>
     <div><div class="fresh-label">Dostępne kanały spółek</div><div id="coverageValue" class="small-value">—</div><div id="coverageNote" class="status-detail">—</div></div>

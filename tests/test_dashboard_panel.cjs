@@ -156,3 +156,11 @@ v=ctx.view({...reported,run:{...reported.run,analysis:'NO_SOURCE_DATA'}});assert
 const transitioned={...reported,signals:[{id:'a',direction:'NEUTRAL',headline:'Informacje'},{id:'r',isReaction:true,direction:'NO_DATA',headline:'Sygnał wstrzymany'}]};
 v=ctx.view(transitioned);assert.equal(v.latest.headline,'Informacje');assert.equal(v.direction,'SPADKOWY');
 console.log('PASS current information pressure, reported 16:03 case, uncertainty, price separation, stale/budget safeguards');
+
+// TradingView is display-only, and its instrument must remain distinct from the YM analysis input.
+const widget=html.match(/<script[^>]+src="https:\/\/s3\.tradingview\.com\/external-embedding\/embed-widget-advanced-chart\.js"[^>]*>([\s\S]*?)<\/script>/);
+assert.ok(widget,'TradingView chart embed is missing');
+const settings=JSON.parse(widget[1]);
+assert.equal(settings.symbol,'OANDA:US30USD');assert.equal(settings.interval,'5');assert.equal(settings.timezone,'Europe/Warsaw');assert.equal(settings.theme,'dark');assert.equal(settings.style,'2');assert.equal(settings.allow_symbol_change,false);assert.match(html,/nie jest notowaniem kontraktu YM/);
+assert.match(html,/class="reaction-summary"/);
+console.log('PASS independent US30 CFD display widget and preserved YM reaction panel');
