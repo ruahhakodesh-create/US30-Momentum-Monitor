@@ -117,30 +117,28 @@ jobs:
             const token = await core.getIDToken();
             core.setSecret(token);
             core.setOutput('token', token);
-      - name: Check budgeted single visual reading after input fix
+      - name: Verify corrected screenshot input with free token count only
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           VERCEL_OIDC_TOKEN: ${{ steps.dashboard_token.outputs.token }}
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
         run: |
           python - <<'PY'
           from monitor import chart_vision as c, api_monitor as api
-          from monitor.common import DB,now
-          old_count=api.count_analysis_input
-          old_request=api.api_request
-          def verified_count(body):
-              n=old_count(body)
-              print("CHART_FREE_INPUT_COUNT",n,flush=True)
-              if n is None:raise RuntimeError("Free image count rejected")
-              return n
-          def show_request(*args,**kwargs):
-              result,sources=old_request(*args,**kwargs)
-              print("VISION_FIELDS",{k:result.get(k) for k in ("status","instrument","price_label","header_price","latest_local","uncertainty_minutes")},flush=True)
-              return result,sources
-          api.count_analysis_input=verified_count
-          api.api_request=show_request
-          db=DB()
-          quote=c.read(db,api,now())
-          print("CHART_TEST_RESULT",quote,flush=True)
+          from monitor.common import now
+          class FreeOnlyProbe:
+              @staticmethod
+              def stage_remaining(*args):return .04
+              @staticmethod
+              def count_analysis_input(body):
+                  assert "json" in body["input"][0]["content"][0]["text"].lower()
+                  n=api.count_analysis_input(body)
+                  print("CHART_FREE_INPUT_COUNT",n,flush=True)
+                  assert n is not None, "Corrected screenshot input was rejected"
+                  return n
+              @staticmethod
+              def api_request(*args,**kwargs):
+                  print("CHART_INPUT_ACCEPTED",kwargs["prepared"][2],kwargs["prepared"][4],flush=True)
+                  # No Responses inference, no budget or database access.
+                  return {"status":"NO_DATA"},set()
+          print("PROBE_RESULT",c.read(None,FreeOnlyProbe(),now()),flush=True)
           PY
