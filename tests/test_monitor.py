@@ -70,6 +70,26 @@ class MonitorTests(unittest.TestCase):
         _,status=read_feed("bls","https://www.bls.gov/feed/bls_latest.rss",datetime(2026,12,14,12,tzinfo=timezone.utc),official=True)
         self.assertEqual(status["http_status"],403)
         self.assertEqual(status["status"],"HTTP_ERROR")
+    def test_google_rate_limit_pacing_and_retry_after(self):
+        from monitor import market
+        gate=market.GoogleFeedGate();clock=[100.0]
+        res1=Mock(status_code=429,headers={"Retry-After":"3"});res2=Mock(status_code=200)
+        def sleep(seconds):clock[0]+=seconds
+        with patch.object(market.time,"monotonic",side_effect=lambda:clock[0]),patch.object(market.time,"sleep",side_effect=sleep) as pause,patch.object(market.requests,"get",side_effect=[res1,res2,res2]) as get:
+            self.assertEqual(gate.get("https://news.google.com/rss/search"),(res2,1))
+            self.assertEqual(gate.get("https://news.google.com/rss/search"),(res2,0))
+        self.assertEqual([x.args[0] for x in pause.call_args_list],[3.0,1.5])
+        self.assertEqual(get.call_count,3)
+    def test_google_long_retry_after_defers_only_google_requests(self):
+        from monitor import market
+        gate=market.GoogleFeedGate();limited=requests.Response();limited.status_code=429;limited.headers["Retry-After"]="120"
+        blocked=requests.Response();blocked.status_code=403
+        with patch.object(market,"_GOOGLE_FEEDS",gate),patch.object(market.requests,"get",side_effect=[limited,blocked]) as get:
+            at=datetime(2026,12,14,12,tzinfo=timezone.utc)
+            self.assertEqual(read_feed("x","https://news.google.com/rss/search",at)[1]["http_status"],429)
+            self.assertEqual(read_feed("y","https://news.google.com/rss/search",at)[1]["status"],"RATE_LIMIT_DEFERRED")
+            self.assertEqual(read_feed("other","https://example.com/rss",at)[1]["http_status"],403)
+            self.assertEqual(get.call_count,2)
     @patch("monitor.market.DIRECT_FEEDS",{})
     @patch("monitor.market.QUERIES",{})
     @patch("monitor.market.FEEDS",{"bls":"https://www.bls.gov/feed/bls_latest.rss"})
