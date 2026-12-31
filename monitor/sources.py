@@ -1,7 +1,7 @@
 """Independent primary and secondary information sources, without LLM calls.
 Missing entitlements, missing dates and inaccessible issuer pages are explicit.
 """
-import concurrent.futures, hashlib, os, re
+import concurrent.futures, hashlib, json, os, re
 from datetime import datetime, date, time, timedelta, timezone
 from urllib.parse import urljoin, urlsplit
 from email.utils import parsedate_to_datetime
@@ -52,6 +52,10 @@ IR_RSS={
 "BA":"https://investors.boeing.com/rss/pressrelease.aspx",
 "NVDA":"https://nvidianews.nvidia.com/cats/press_release.xml",
 }
+# Separate public first-party newsroom, not a way around a blocked endpoint.
+IR_ALTERNATE={"AMZN":"https://www.aboutamazon.com/news/company-news"}
+# Walmart investor relations explicitly links releases on its corporate domain.
+IR_DOCUMENT_HOSTS={"WMT":{"corporate.walmart.com"},"AMZN":{"aboutamazon.com"}}
 Q4_IR={"AMZN","AXP","CRM","CSCO","DIS","GOOGL","JNJ","SHW","TRV","V"}
 PRIMARY_FEEDS={
 "official_bea":"https://apps.bea.gov/rss/rss.xml",
@@ -118,8 +122,11 @@ def publication(value):
         except (TypeError,ValueError,OverflowError):pass
     m=DATE_PAT.search(raw)
     if not m:return None
-    v=m.group().replace(".","")
-    for fmt in ("%Y-%m-%d","%B %d, %Y","%b %d, %Y","%B %d %Y","%b %d %Y","%m/%d/%Y","%m%d%Y"):
+    v=re.sub(r"(?i)\bSept\.","Sep",m.group())
+    v=re.sub(r"(?i)([a-z])\.",r"\1",v)
+    v=re.sub(r"(?i)\bSept\b","Sep",v)
+    if re.fullmatch(r"\d{1,2}\.\d{1,2}\.\d{4}",v):v=v.replace(".","/")
+    for fmt in ("%Y-%m-%d","%B %d, %Y","%b %d, %Y","%B %d %Y","%b %d %Y","%m/%d/%Y"):
         try:
             d=datetime.strptime(v,fmt).date()
             return d.isoformat(),"DATE",datetime.combine(d,time.min,timezone.utc)
@@ -159,38 +166,98 @@ def upsert_events(db,rows):
     for i in range(0,len(unique),100):db.upsert("market_events",list(unique.values())[i:i+100],ignore=True)
     return len(unique)
 
+def linked_official_document(name,link,listing):
+    if not https_url(link):return False
+    if same_host(link,listing):return True
+    host=(urlsplit(link).hostname or "").lower().removeprefix("www.")
+    return host in IR_DOCUMENT_HOSTS.get(name.removeprefix("ir_"),set()) and name.startswith("ir_") and urlsplit(link).path.startswith("/news/")
+
 def extract_listing(name,url,html,at,theme):
     soup=BeautifulSoup(html,"html.parser")
-    result=[]; dated=set(); newest=None
-    # Prefer links inside individually dated, bounded release cards.
+    dated={};newest=None
+    def release_url(href):
+        try:link=urljoin(url,href or "");path=urlsplit(link).path
+        except (ValueError,TypeError):return None
+        if not linked_official_document(name,link,url) or link.rstrip("/")==url.rstrip("/"):return None
+        if not re.search(r"news|press|release|story|stories|article|media|presidential-actions",path,re.I) or path.lower().endswith((".pdf",".zip",".xlsx")):return None
+        return link
+    def add(link,title,pub):
+        if not pub or pub[2]>at+timedelta(minutes=2) or not 12<=len(title)<=300:return
+        previous=dated.get(link)
+        if previous is None or (pub[1]=="TIMESTAMP" and previous[1][1]=="DATE"):
+            dated[link]=(title,pub)
+    # Structured publication metadata, only from the actual item (not an
+    # enclosing WebPage date, its modification time, or a date in a headline).
+    def walk(obj):
+        if isinstance(obj,list):
+            for item in obj:yield from walk(item)
+        elif isinstance(obj,dict):
+            yield obj
+            for key in ("@graph","itemListElement","item","mainEntity"):
+                yield from walk(obj.get(key))
+    for tag in soup.select('script[type="application/ld+json"]'):
+        try:items=json.loads(tag.string or tag.get_text())
+        except (ValueError,TypeError):continue
+        for item in walk(items):
+            types=item.get("@type",[]);types=[types] if isinstance(types,str) else types
+            if not isinstance(types,list) or not any(t in ("NewsArticle","Article","PressRelease") for t in types):continue
+            raw=item.get("url") or item.get("mainEntityOfPage") or item.get("@id")
+            if isinstance(raw,dict):raw=raw.get("@id") or raw.get("url")
+            title=item.get("headline") or item.get("name")
+            if not isinstance(raw,str) or not isinstance(title,str):continue
+            link=release_url(raw)
+            if link:add(link,title.strip(),publication(item.get("datePublished")))
+    generic=re.compile(r"^(?:read|learn|view|see|more|details|continue|full (?:story|release|article))(?:\s+(?:more|release|press release|article|story|details|the press release))?[ .›»→]*$",re.I)
     for a in soup.find_all("a",href=True):
-        title=" ".join(a.stripped_strings)
-        link=urljoin(url,a["href"])
-        if not 22<=len(title)<=300 or not https_url(link) or not same_host(link,url) or link==url:continue
-        path=urlsplit(link).path
-        if not re.search(r"news|press|release|story|stories|article|media|presidential-actions",path,re.I) or path.lower().endswith((".pdf",".zip",".xlsx")):continue
-        pub=None
-        for parent in list(a.parents)[:5]:
-            if parent.name in ("main","body","html","nav","[document]"):break
+        link=release_url(a["href"])
+        if not link:continue
+        text=" ".join(a.stripped_strings)
+        text=re.sub(r"\s+(?:view|read) (?:the )?press release$","",text,flags=re.I)
+        direct=12<=len(text)<=300 and not generic.fullmatch(text)
+        for parent in list(a.parents)[:8]:
+            if parent.name in ("main","body","html","nav","footer","[document]"):break
             txt=" ".join(parent.stripped_strings)
-            if len(txt)>1100:break
+            if len(txt)>2200:break
+            # Never borrow the date or title from a neighboring release card.
+            siblings={x for tag in parent.find_all("a",href=True) if (x:=release_url(tag["href"]))}
+            if siblings-{link}:break
+            title=text if direct else None
+            if not title:
+                headings={" ".join(x.stripped_strings) for x in parent.select("h2,h3,h4,h5,[itemprop=headline]")}
+                headings={x for x in headings if 12<=len(x)<=300 and not generic.fullmatch(x)}
+                if len(headings)==1:title=next(iter(headings))
+                elif len(headings)>1:break
             ts=[]
-            for tag in parent.select("time[datetime], [itemprop=datePublished], [class*='date'], [class*='Date']"):
-                p=publication(tag.get("datetime") or tag.get("content") or tag.get_text(" ",strip=True))
+            for tag in parent.select("time, [itemprop=datePublished], [class*='date'], [class*='Date']"):
+                if tag.get("itemprop")=="dateModified":continue
+                raw=tag.get("datetime") or tag.get("content") or tag.get_text(" ",strip=True)
+                if not raw:continue
+                if not (tag.get("datetime") or tag.get("content") or DATE_PAT.match(str(raw).strip())):continue
+                p=publication(raw)
                 if p:ts.append(p)
-            if not ts:ts=[p for m in DATE_PAT.finditer(txt) if (p:=publication(m.group()))]
-            distinct={p[0] for p in ts}
-            if len(distinct)>1:break
-            if len(distinct)==1:
-                pub=ts[0];break
+            if not ts:
+                # Separate visible date text, not the release title or body
+                # mentioning a future earnings date. Support date + category.
+                for node in parent.find_all(string=True):
+                    if node.find_parent(["a","h1","h2","h3","h4","h5","h6","script","style"]):continue
+                    raw=str(node).strip();match=DATE_PAT.match(raw)
+                    if not match:continue
+                    rest=raw[match.end():].strip()
+                    if rest and not re.match(r"^[|·–—]",rest):continue
+                    if p:=publication(match.group()):ts.append(p)
+            days={p[2].date() for p in ts}
+            if len(days)>1:break
+            if title and len(days)==1:
+                exact={p[2] for p in ts if p[1]=="TIMESTAMP"}
+                if len(exact)>1:break
+                pub=next((p for p in ts if p[1]=="TIMESTAMP"),ts[0])
+                add(link,title,pub);break
             if parent.name in ("article","li","tr"):break
-        if not pub:continue
-        if pub[2]>at+timedelta(minutes=2):continue
-        dated.add(link)
+    result=[]
+    for link,(title,pub) in dated.items():
         if newest is None or pub[2]>newest:newest=pub[2]
         row=event(name,title,link,pub,at,official=True,theme=theme)
         if row:result.append(row)
-    result=list({r["id"]:r for r in result}.values())
     status="OK" if result else "NO_RECENT_ITEMS" if dated else "NO_DATED_RELEASES"
     return result,{"status":status,"dated_links":len(dated),"latest_published_at":newest.isoformat() if newest else None,"url":url,"method":"DATED_HTML"}
 
@@ -237,6 +304,11 @@ def issuer_news(ticker,url,at):
             for row in rows:row["payload"]["theme"]=theme
             return rows,{**meta,"method":"DIRECT_RSS","listing_url":url}
     rows,meta=issuer_listing(name,url,at,theme)
+    if meta.get("status")=="NO_DATED_RELEASES" and ticker in IR_ALTERNATE:
+        alternate,alt_meta=issuer_listing(name,IR_ALTERNATE[ticker],at,theme)
+        if alt_meta.get("status") in ("OK","NO_RECENT_ITEMS") and alt_meta.get("latest_published_at"):
+            return alternate,{**alt_meta,"fallback":"OFFICIAL_COMPANY_NEWSROOM","primary":meta}
+        meta={**meta,"alternate":alt_meta}
     return rows,meta
 
 def collect_primary(db,tickers):
@@ -480,6 +552,7 @@ def official_direct_evidence(row,full=False):
     else:base=PRIMARY_FEEDS.get(feed) or OFFICIAL_LISTINGS.get(feed) or {"fed":"https://www.federalreserve.gov/feeds/press_all.xml","bls":"https://www.bls.gov/feed/bls_latest.rss","census_indicators":"https://www.census.gov/economic-indicators/indicator.xml"}.get(feed)
     if not base:return []
     allowed=same_host(u,base) or (feed.startswith("ir_") and bool(IR_RSS.get(feed[3:])) and same_host(u,IR_RSS[feed[3:]]))
+    if feed.startswith("ir_") and linked_official_document(feed,u,base):allowed=True
     if feed=="official_bea":allowed=(urlsplit(u).hostname or "") in ("www.bea.gov","bea.gov","apps.bea.gov")
     if not allowed:return []
     try:
