@@ -45,6 +45,7 @@ class ChartVision(unittest.TestCase):
         api.api_request.assert_called_once()
         prepared=api.api_request.call_args.kwargs["prepared"]
         self.assertEqual(prepared[0]["input"][0]["content"][1]["type"],"input_image")
+        self.assertIn("json",prepared[0]["input"][0]["content"][0]["text"].lower())
         self.assertLessEqual(prepared[-1],.04)
         self.assertEqual(api.api_request.call_args.args[1:3],(v.MODEL,v.STAGE))
 
