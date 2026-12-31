@@ -49,7 +49,7 @@ class FastMacroTests(unittest.TestCase):
     def test_external_cron_preceding_quarter_hour(self):
         target=datetime(2026,12,23,13,30,tzinfo=timezone.utc)
         row={"group":"BEA","event":"GDP","scheduled_at":target.isoformat(),"source":m.BEA_SCHEDULE}
-        found,due=m.window(target-timedelta(minutes=14,seconds=25),{"entries":[row],"health":{"BLS":"OK","BEA":"OK","CENSUS":"OK"}})
+        found,due=m.window(target-timedelta(minutes=14,seconds=25),{"entries":[row],"health":{"BLS":"OK","BEA":"OK","CENSUS":"OK","DOL":"OK"}})
         self.assertEqual(found,target)
         self.assertEqual(due,[row])
     def test_macro_reserve_only_confirmed_imminent_window(self):
@@ -76,6 +76,49 @@ class FastMacroTests(unittest.TestCase):
             rows,status=m.probe("EIA_OIL",self.target,self.gas,self.at)
         self.assertEqual(status,"OK")
         self.assertEqual(rows[0]["url"],m.EIA_OIL_CSV)
+    def test_dol_official_schedule_with_holiday_and_regular_thursday(self):
+        page="""<p>The UI Weekly Claims News Release is published each week on Thursday morning at 8:30am EST. Exceptions to this schedule occur when a Thursday falls on a Federal Holiday.</p>
+        <table><tr><th>Release Date</th><th>Release Time</th></tr><tr><td>Wednesday, December 23rd, 2026</td><td>8:30 AM EST</td></tr><tr><td>Wednesday, November 10, 2027</td><td>8:30 AM EST</td></tr></table>"""
+        with patch.object(m,"get",return_value=(page,"OK")):
+            rows,status=m.dol_calendar(datetime(2026,12,22,12,tzinfo=timezone.utc))
+        self.assertEqual(status,"OK")
+        self.assertEqual([r["scheduled_at"] for r in rows],["2026-12-23T08:30:00-05:00","2026-12-31T08:30:00-05:00"])
+        with patch.object(m,"get",return_value=("<html>Unavailable</html>","OK")):
+            self.assertEqual(m.dol_calendar_live(self.at)[0],[])
+        with patch.object(m,"dol_calendar_live",return_value=([],"HTTP_403")),patch.dict("os.environ",{"FRED_API_KEY":""}):
+            rows,status=m.dol_calendar(datetime(2026,12,31,12,tzinfo=timezone.utc))
+            self.assertEqual(status,"DOL_RULE_SNAPSHOT")
+            self.assertIn("2027-01-07T08:30:00-05:00",[r["scheduled_at"] for r in rows])
+
+    def test_dol_report_date_and_full_summary(self):
+        target=datetime(2026,12,31,13,30,tzinfo=timezone.utc);at=target+timedelta(hours=3)
+        body="""TRANSMISSION OF MATERIALS IN THIS RELEASE IS EMBARGOED UNTIL
+        8:30 A.M. (Eastern) Thursday, December 31, 2026
+        UNEMPLOYMENT INSURANCE WEEKLY CLAIMS
+        SEASONALLY ADJUSTED DATA
+        In the week ending December 26, the advance figure for seasonally adjusted initial claims was 188,000. The 4-week moving average was 186,250.
+        The advance number for seasonally adjusted insured unemployment during the week ending December 19 was 1,637,000. UNADJUSTED DATA Exclude from summary."""
+        url=m.dol_archive(target.astimezone(m.NY).date())
+        d=m.extract_dol(body,target,at,url)
+        self.assertEqual(d["reference_period"],"2026-12-26")
+        self.assertEqual(d["publication_time"],"2026-12-31T08:30:00-05:00")
+        self.assertIn("1,637,000",d["excerpt"]);self.assertNotIn("UNADJUSTED DATA",d["excerpt"])
+        self.assertIsNone(m.extract_dol(body,target+timedelta(days=7),at+timedelta(days=7),url))
+        self.assertIsNone(m.extract_dol(body,target,target-timedelta(seconds=1),url))
+        item=m.calendar_row(m.DOL_GROUP,"US jobless claims",target,m.DOL_CAL)
+        row=m.as_event(m.DOL_GROUP,d,target,at,item)
+        fallback=m.as_event(m.DOL_GROUP,{**d,"url":m.DOL_LATEST},target,at,item)
+        self.assertEqual(row["id"],fallback["id"])
+        with patch.object(m,"now",return_value=at):
+            self.assertTrue(m.direct_evidence(row))
+            self.assertTrue(m.direct_evidence(fallback))
+            self.assertFalse(m.direct_evidence(m.as_event(m.DOL_GROUP,{**d,"url":"https://example.com/data.pdf"},target,at,item)))
+        cal={"entries":[item],"health":{"DOL":"OK"}}
+        self.assertEqual(m.dol_due(cal,at),[item])
+        self.assertEqual(m.dol_due(cal,target-timedelta(minutes=1)),[])
+        self.assertEqual(m.dol_due(cal,at+timedelta(days=1)),[])
+        self.assertTrue(m.dol_due({"entries":[],"health":{"DOL":"HTTP_403"}},at)[0]["probe_only"])
+
     def test_direct_evidence_refuses_other_host(self):
         d={"url":"https://evil.example/data","title":"EIA","excerpt":"data","reference_period":"2026-12-18","publication_precision":"API_OBSERVED_AT"}
         row=m.as_event("EIA_GAS",d,self.target,self.at,self.gas)
