@@ -16,7 +16,7 @@ const data={
   signals:[{id:'a',asof:last,direction:'NO_DATA',headline:'Zweryfikowana informacja',reason:'Uzasadnienie',sources:['https://example.com/fact','javascript:alert(1)']}],
   impulse:{effectiveDirection:'NO_DATA',status:'NO_DIRECTION',suspended:false},
   run:{at:'2026-12-22T08:47:00Z',status:'BACKLOG',analysis:'NO_NEW_MATERIAL_INFORMATION',unreviewed:257,pending:154,informationCoverage:{covered_count:30,source_gap_tickers:[]}},
-  latestQuote:{price:'50344.0',bar_end:'2026-12-22T08:40:00Z',symbol:'YMH27.CBT',status:'OK'},
+  latestQuote:{price:'50344.0',bar_end:'2026-12-22T08:40:00Z',symbol:'OANDA:US30USD',status:'VISION_QUOTE'},
   macro:{upcoming:[{event:'GDP',scheduled_at:'2026-12-23T13:30:00Z',source:'https://example.com/schedule'}]}
 };
 let v=ctx.view(data);
@@ -163,4 +163,4 @@ assert.ok(widget,'TradingView chart embed is missing');
 const settings=JSON.parse(widget[1]);
 assert.equal(settings.symbol,'OANDA:US30USD');assert.equal(settings.interval,'5');assert.equal(settings.timezone,'Europe/Warsaw');assert.equal(settings.theme,'dark');assert.equal(settings.style,'2');assert.equal(settings.allow_symbol_change,false);assert.match(html,/nie jest notowaniem kontraktu YM/);
 assert.match(html,/class="reaction-summary"/);
-console.log('PASS independent US30 CFD display widget and preserved YM reaction panel');
+console.log('PASS US30 CFD display widget and reaction panel');

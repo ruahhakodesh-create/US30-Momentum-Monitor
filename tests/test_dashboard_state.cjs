@@ -10,12 +10,12 @@ const t1=new Date(Date.now()-1800000).toISOString();
 const t2=new Date(Date.now()-900000).toISOString();
 const base={id:'a',asof:t0,direction:'UP',risk:'LOW',strength:'STRONG',headline:'Fakt',reason:'Potwierdzona informacja',sources:['https://example.com']};
 let context={analysis_id:'a',bias:'UP',state:'BACKGROUND_INTACT',analysis_at:t0};
-let rows=[base],ctl={current:{analysis_id:'a',at:t1,transition_at:t1,effective_direction:'NO_DATA',risk:'HIGH',strength:'UNKNOWN',status:'OPPOSITE_REACTION',market_comparison:{status:'OPPOSITE',direction:'UP',observation:{status:'OK',pct:-.4}},market_observations:{last_hour:{status:'OK',pct:-.4}},suspended_until_new_analysis:true,raw_scores:{combined:{net:.3}},adjusted_scores:{combined:{net:.3}}},history:[{analysis_id:'a',asof:t1,direction:'NO_DATA',risk:'HIGH',strength:'UNKNOWN',status:'OPPOSITE_REACTION'}]};
+let rows=[base],ctl={current:{analysis_id:'a',at:t1,transition_at:t1,effective_direction:'NO_DATA',risk:'HIGH',strength:'UNKNOWN',status:'OPPOSITE_REACTION',market_comparison:{status:'OPPOSITE',direction:'UP',observation:{status:'OK',pct:-.4,symbol:'OANDA:US30USD'}},market_observations:{last_hour:{status:'OK',pct:-.4,symbol:'OANDA:US30USD'}},suspended_until_new_analysis:true,raw_scores:{combined:{net:.3}},adjusted_scores:{combined:{net:.3}}},history:[{analysis_id:'a',asof:t1,direction:'NO_DATA',risk:'HIGH',strength:'UNKNOWN',status:'OPPOSITE_REACTION'}]};
 global.fetch=async input=>{
  const u=new URL(input),table=u.pathname.split('/').at(-1);
  let value=[];
  if(table==='api_signals'&&u.searchParams.get('asof').startsWith('gte.'))value=rows;
- if(table==='api_dashboard_quotes')value=[{symbol:'YMH27.CBT',status:'OK',price:'50170',bar_end:'2026-12-22T15:55:00Z'}];
+ if(table==='market_snapshots')value=[{captured_at:'2026-12-22T15:55:00Z',payload:{quotes:{'OANDA:US30USD':{provider:'Dashboard vision (OANDA)',status:'VISION_QUOTE',close:50170,observed_at:'2026-12-22T15:55:00Z'}}}}];
  if(table==='api_price_bars'){
    assert.equal(u.searchParams.get('symbol'),'eq.YMH27.CBT');
    assert.equal(u.searchParams.get('bar_end'),'eq.2026-12-22T08:00:00.000Z');
@@ -31,6 +31,8 @@ async function get(){
 (async()=>{
  let data=await get();
  assert.equal(data.marketMove,undefined);
+ assert.equal(data.latestQuote.symbol,'OANDA:US30USD');
+ assert.equal(data.latestQuote.price,50170);
  assert.equal(data.signals.at(-1).direction,'NO_DATA');
  assert.equal(data.signals.at(-1).isReaction,true);
  assert.equal(data.signals.at(-1).analysisAsOf,t0);

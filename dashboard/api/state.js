@@ -29,14 +29,20 @@ module.exports=async function handler(req,res) {
   try {
     const since=new Date(Date.now()-3*86400000).toISOString();
     const sigFields='id,asof,direction,strength,risk,headline,reason,sources';
-    const [quotes,signals,prior,lastRun,collector,macro]=await Promise.all([
-      query('api_dashboard_quotes',{select:'captured_at,symbol,bar_end,price,status',captured_at:'gte.'+since,order:'captured_at.desc',limit:'1000'}),
+    const [snapshots,signals,prior,lastRun,collector,macro]=await Promise.all([
+      query('market_snapshots',{select:'captured_at,payload',captured_at:'gte.'+since,order:'captured_at.desc',limit:'1000'}),
       query('api_signals',{select:sigFields,asof:'gte.'+since,order:'asof.desc',limit:'1000'}),
       query('api_signals',{select:sigFields,asof:'lt.'+since,order:'asof.desc',limit:'1'}),
       query('api_monitor_runs',{select:'captured_at,status,summary',order:'captured_at.desc',limit:'1'}),
       query('collector_runs',{select:'captured_at,status,mode,summary',order:'captured_at.desc',limit:'1'}),
       query('api_monitor_control',{select:'key,payload',key:'in.(macro_release_watch,macro_watch_calendar,impulse_monitor,directional_context)',limit:'4'})
     ]);
+    const quotes=snapshots.flatMap(row=>{
+      const q=row.payload?.quotes?.['OANDA:US30USD'];
+      if(!q||q.provider!=='Dashboard vision (OANDA)')return [];
+      return [{symbol:'OANDA:US30USD',status:q.status,price:q.status==='VISION_QUOTE'?q.close:null,
+        bar_end:q.observed_at||null,captured_at:row.captured_at,indicative:true}];
+    });
     const seen=new Set(), series=[];
     for (const q of quotes) {
       const t=Date.parse(q.bar_end), v=Number(q.price), k=q.symbol+'|'+t;
@@ -68,7 +74,7 @@ module.exports=async function handler(req,res) {
       if(next&&t>=Date.parse(next.asof))continue;
       const note=reasonLabels[x.status]||'Ocena dostępności i reakcji kontraktu';
       all.push({...b,id:'reaction:'+b.id+':'+x.asof,asof:x.asof,direction:x.direction,risk:x.risk,strength:x.strength,
-        isReaction:true,analysisAsOf:b.asof,headline:x.direction==='NO_DATA'&&b.direction!=='NO_DATA'?'Sygnał wstrzymany — kontrola reakcji YM':note,
+        isReaction:true,analysisAsOf:b.asof,headline:x.direction==='NO_DATA'&&b.direction!=='NO_DATA'?'Sygnał wstrzymany — kontrola reakcji US30 CFD':note,
         reason:note+'. Obserwacja ceny nie dowodzi przyczyny ruchu. Ostatnia ocena informacyjna: '+b.reason});
     }
     all.sort((a,b)=>Date.parse(a.asof)-Date.parse(b.asof)||Number(!!a.isReaction)-Number(!!b.isReaction));
@@ -80,7 +86,7 @@ module.exports=async function handler(req,res) {
       run:lastRun[0]?{at:lastRun[0].captured_at,status:lastRun[0].status,analysis:s.analysis||null,
         architecture:s.architecture||null,packetDocuments:s.packet_documents??null,packetReports:s.packet_reports??null,packetPreviouslyAssessed:s.packet_previously_assessed??null,packetMode:s.packet_mode??null,overflowMode:s.overflow_mode??null,screened:s.screened??null,screenedIrrelevant:s.screened_irrelevant??null,packetHeadlines:s.packet_headlines??null,packetOmitted:s.packet_omitted??null,unreviewed:s.unreviewed||0,selectionPending:s.selection_pending??null,watchCount:s.watch_count??null,pending:s.verification_pending||0,unverified:s.unverified||0,pendingGroups:s.pending_groups??null,quotaWait:s.verification_quota_wait??null,weightDate:s.weight_date??null,weightSource:s.weight_source??null,highPriority:s.high_priority_groups??null,budgetDeferred:!!(s.blocking_budget??s.budget_deferred),researchDeferred:!!s.research_deferred,budgetPolicy:s.budget_policy||null,informationCoverage:s.information_coverage||null,macroReserve:s.macro_budget_reserve||0,error:s.error||null,materiality:s.materiality_gate?{action:s.materiality_gate.action||null,reason:s.materiality_gate.reason||null,basis:s.materiality_gate.basis||null,heldCount:s.materiality_gate.held_count||0,cached:!!s.materiality_gate.cached}:null}:null,
       directionalContext:joinedContext,
-      impulse:current?{at:current.at,status:current.status,raw:current.raw_scores||null,adjusted:current.adjusted_scores||null,effectiveDirection:current.effective_direction||null,risk:current.risk||null,marketComparison:current.market_comparison||null,marketObservations:current.market_observations||null,initialPct:current.initial_pct??null,currentPct:current.current_pct??null,factor:current.factor??null,symbol:current.symbol||null,eventTime:current.event_time||null,suspended:!!current.suspended_until_new_analysis}:null,
+      impulse:current?{at:current.at,status:current.status,raw:current.raw_scores||null,adjusted:current.adjusted_scores||null,effectiveDirection:current.effective_direction||null,risk:current.risk||null,marketComparison:current.market_comparison?.observation?.symbol==='OANDA:US30USD'?current.market_comparison:null,marketObservations:current.market_observations?Object.fromEntries(Object.entries(current.market_observations).filter(([k,v])=>v?.status!=='OK'||v?.symbol==='OANDA:US30USD')):null,initialPct:current.initial_pct??null,currentPct:current.current_pct??null,factor:current.factor??null,symbol:current.symbol||null,eventTime:current.event_time||null,suspended:!!current.suspended_until_new_analysis}:null,
       collector:collector[0]?{captured_at:collector[0].captured_at,status:collector[0].status,mode:collector[0].mode}:null,
       macro:{calendarAt:cal.at||null,calendarHealth:cal.health||{},upcoming,watch:{target:watch.target||null,status:watch.status||null,events:watch.events||0,completed_at:watch.completed_at||null}},marketHoliday:marketHolidayAt(new Date(Date.now())),serverTime:new Date(Date.now()).toISOString()});
   } catch {

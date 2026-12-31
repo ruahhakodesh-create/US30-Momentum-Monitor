@@ -105,7 +105,7 @@ a:focus-visible,summary:focus-visible{outline:2px solid var(--green);outline-off
 <main>
 <header>
   <div class="brand"><div class="brand-mark" aria-hidden="true"></div><div><h1>US30</h1><p class="brand-sub">Momentum Monitor</p></div></div>
-  <div class="quote"><div class="quote-label">Kontrakt YM · proxy US30</div><div id="quoteValue" class="quote-number">—</div><div id="quoteTime" class="quote-time">Oczekiwanie na notowanie</div></div>
+  <div class="quote"><div class="quote-label">US30 CFD · OANDA</div><div id="quoteValue" class="quote-number">—</div><div id="quoteTime" class="quote-time">Oczekiwanie na notowanie</div></div>
 </header>
 <div id="notice" class="notice" data-tone="gray" role="status" hidden></div>
 <section id="hero" class="card hero" data-tone="gray" aria-live="polite">
@@ -129,7 +129,7 @@ a:focus-visible,summary:focus-visible{outline:2px solid var(--green);outline-off
 </section>
 <section class="grid second-row" aria-label="Potwierdzenie impulsu i monitoring">
   <article class="card impulse-card" id="impulseCard" data-tone="gray">
-    <div><span class="overline">Wykres rynku · US30 CFD (OANDA)</span><p class="metric-note">Niezależna wizualizacja · nie jest notowaniem kontraktu YM.</p></div>
+    <div><span class="overline">Wykres rynku · US30 CFD (OANDA)</span><p class="metric-note">Dane orientacyjne · odczyt obrazu raz na godzinę; nie jest notowaniem kontraktu YM.</p></div>
     <div class="market-widget">
       <!-- TradingView Widget BEGIN -->
       <div class="tradingview-widget-container">
@@ -260,7 +260,7 @@ function makeView(data){
   const since=imp?.marketObservations?.since_previous_analysis;
   const sinceValid=since?.status==='OK'&&typeof since.pct==='number'&&Number.isFinite(since.pct)&&since.from!==observed?.from;
   const windowNote=comparison?.window==='since_bias'?'Od początku tej przewagi: ':comparison?.window==='last_hour'?'Ostatnia godzina: ':'';
-  const reactionNote=(comparison?.status==='MIXED'?'Ostatni ruch i reakcja od początku przewagi są przeciwne. ':'')+(comparison?.carried_opposition?'Ostatnia potwierdzona sprzeczna reakcja (brak świeżej pełnej obserwacji). ':'')+(observedValid?windowNote+'YM '+signedPercent.format(observed.pct)+'% ('+formatDate(observed.from)+' – '+formatDate(observed.to)+').':'Brak aktualnej obserwacji reakcji.')+(sinceValid?' Od poprzedniej analizy: '+signedPercent.format(since.pct)+'%.':'');
+  const reactionNote=(comparison?.status==='MIXED'?'Ostatni ruch i reakcja od początku przewagi są przeciwne. ':'')+(comparison?.carried_opposition?'Ostatnia potwierdzona sprzeczna reakcja (brak świeżej pełnej obserwacji). ':'')+(observedValid?windowNote+'US30 CFD '+signedPercent.format(observed.pct)+'% ('+formatDate(observed.from)+' – '+formatDate(observed.to)+').':'Brak aktualnej obserwacji reakcji.')+(sinceValid?' Od poprzedniej analizy: '+signedPercent.format(since.pct)+'%.':'');
   const contrary=comparison?.status==='OPPOSITE'||['OPPOSITE_REACTION','RETRACED_REACTION'].includes(imp?.status);
   const eligible=hasContext&&!invalid&&!researchCritical;
   const fresh=!paused&&!stale&&run?.status==='OK'&&statusTone!=='red'&&!researchCritical;
@@ -311,7 +311,7 @@ function makeView(data){
     risk:hasContext?(riskLabel[imp?.risk||c.risk]||'—'):'—',riskTone:hasContext?riskTone(imp?.risk||c.risk):'gray',
     unknown:hasContext&&validFraction(c.unknown_weight)?percent.format(c.unknown_weight):'—',
     impulseValue,impulseTone:invalid?'gray':tone(active),impulseNote,
-    quote:q,quoteTime:q==='—'?'Brak notowania':formatDate(quote.bar_end)+(quote.status==='OK'?' · '+quote.symbol+' · Yahoo · możliwe opóźnienie':quote.status==='FMP_QUOTE'?' · '+quote.symbol+' · FMP (notowanie punktowe)':quote.status==='YAHOO_QUOTE'?' · '+quote.symbol+' · Yahoo (notowanie punktowe)':' · status: '+(quote.status||'nieustalony')),
+    quote:q,quoteTime:q==='—'?(quote?.status?'Odczyt wykresu niedostępny · '+quote.status:'Oczekiwanie na odczyt wykresu'):formatDate(quote.bar_end)+' · odczyt obrazu · dane orientacyjne',
     status,statusTone,notice,noticeTone,coverageValue,coverageNote,queueLabel:hourly?'Dokumenty źródłowe':'Oczekujące informacje',queueValue,queueNote,materialityNote,
     checkedAt:formatDate(run?.at),analysisAt:formatDate(c?.analysis_at||latest?.analysisAsOf||latest?.asof),
     weightDate:/^\d{4}-\d{2}-\d{2}/.test(run?.weightDate||'')?'Wagi: zamknięcie '+run.weightDate.slice(8,10)+'.'+run.weightDate.slice(5,7)+'.'+run.weightDate.slice(0,4):'Wagi: —',
@@ -350,7 +350,7 @@ function makeView(data){
     const reactionStatus=matching?comparison.status:null;
     view.impulseValue=!available?'WSTRZYMANA':!policyCurrent?'POPRZEDNIA OCENA':!directional?'BRAK KIERUNKU DO PORÓWNANIA':reactionStatus==='OPPOSITE'?'PRZECIWNA':reactionStatus==='MIXED'?'MIESZANA':reactionStatus==='ALIGNED'?'ZGODNA':reactionStatus==='FLAT'?'BRAK RUCHU':'NIEDOSTĘPNA';
     const hour=imp?.marketObservations?.last_hour;
-    const lastHour=hour?.status==='OK'&&typeof hour.pct==='number'&&Number.isFinite(hour.pct)?' Ostatni ruch YM: '+signedPercent.format(hour.pct)+'% ('+formatDate(hour.from)+' – '+formatDate(hour.to)+'). Sam ruch nie potwierdza oddziaływania informacji.':'';
+    const lastHour=hour?.status==='OK'&&typeof hour.pct==='number'&&Number.isFinite(hour.pct)?' Ostatni ruch US30 CFD: '+signedPercent.format(hour.pct)+'% ('+formatDate(hour.from)+' – '+formatDate(hour.to)+'). Sam ruch nie potwierdza oddziaływania informacji.':'';
     view.impulseNote=!available?'Ocena nieaktualna.':!policyCurrent?'Nowa kontrola po kolejnym cyklu.':!directional?'Brak rozstrzygniętej bieżącej presji do porównania.'+lastHour:!matching?'Brak obserwacji dla aktualnej presji.'+lastHour:reactionNote+(!observedValid?lastHour:'');
     view.impulseTone=current&&reactionStatus==='OPPOSITE'?'red':current&&reactionStatus==='ALIGNED'?'green':'gray';
     if(current&&suspended&&notice==='Potwierdzony impuls jest wstrzymany przez kontrolę reakcji.'){

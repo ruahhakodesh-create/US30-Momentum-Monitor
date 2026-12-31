@@ -157,15 +157,9 @@ def observe_reaction(rows,event_time,at,symbol,direction):
     return out
 
 def load_reaction(db,chosen,at):
-    t=chosen["time"];symbol=lead_contracts(at)["YM=F"]
-    if at-t>timedelta(days=MAX_HISTORY_DAYS):return {"status":"UNAVAILABLE_EVENT_TIME"}
-    rows=[]
-    for offset in (0,1000):
-        batch=db.get("api_price_bars",{"select":"symbol,bar_end,price","symbol":"eq."+symbol,
-             "bar_end":"gte."+(t-timedelta(minutes=10)).isoformat(),"order":"bar_end.asc","limit":"1000","offset":str(offset)})
-        rows.extend(batch)
-        if len(batch)<1000:break
-    return observe_reaction(rows,t.isoformat(),at.isoformat(),symbol,chosen["direction"])
+    # Hourly image observations cannot reconstruct the old event-time 5-minute
+    # reaction/absorption sequence. Do not reuse stale legacy YM bars.
+    return {"status":"UNAVAILABLE_EVENT_REACTION_POINT_ONLY"}
 
 def observed_change(rows, start, at, symbol):
     """Endpoint comparison of completed same-contract observations, not a trend model."""
@@ -245,55 +239,52 @@ def bias_anchor(signal,old,at):
             return anchor
     return same_day_anchor((signal or {}).get("asof"),at)
 
+def visual_change(rows,start,at,prior_hour=False):
+    """Compare actual same-instrument observations near the requested anchors."""
+    from . import chart_vision as v
+    start,at=dt(start),dt(at)
+    if not start or not at or start>=at:return {"status":"UNAVAILABLE_WINDOW"}
+    points={}
+    for snap in rows:
+        q=(snap.get("payload") or {}).get("quotes",{}).get(v.SYMBOL,{})
+        if q.get("provider")!=v.PROVIDER or q.get("status")!="VISION_QUOTE" or q.get("quote_kind")!="VISUAL_POINT":continue
+        t=dt(q.get("observed_at"))
+        try:p=float(q.get("close"))
+        except (ValueError,TypeError):continue
+        if t and t<=at and math.isfinite(p) and p>0:points[t]=p
+    latest=max(points,default=None)
+    if not latest or at-latest>timedelta(minutes=MAX_AGE_MIN):
+        return {"status":"STALE_OR_MISSING_PRICE"}
+    # A scheduled capture may be a few minutes late. Use the actual observed
+    # timestamps in the result rather than pretending to have an exact hour.
+    if prior_hour:start=latest-timedelta(hours=1)
+    eligible=[t for t in points if t<latest and abs(t-start)<=timedelta(minutes=10)]
+    if not eligible:return {"status":"MISSING_BASELINE"}
+    baseline=min(eligible,key=lambda t:abs(t-start))
+    change=points[latest]-points[baseline]
+    return {"status":"OK","symbol":v.SYMBOL,"source":v.PROVIDER,"observation_kind":"VISUAL_POINTS",
+            "from":baseline.isoformat(),"to":latest.isoformat(),"from_price":points[baseline],
+            "to_price":points[latest],"points":round(change,4),"pct":round(100*change/points[baseline],6)}
+
 def market_context(db,at,previous_at=None,bias_since=None):
-    """Small price-only observation packet from the existing free quote store."""
-    at=dt(at);previous=dt(previous_at)
+    """Price-only verification from hourly dashboard observations."""
+    at=dt(at)
     if not at:return {"last_hour":{"status":"UNAVAILABLE_WINDOW"}}
-    start=at-timedelta(hours=1)
-    # A previous assessment on the same Warsaw day is a comparison anchor,
-    # not a new forecast horizon. Do not compare yesterday as today's impulse.
     from .analysis_window import WARSAW,START_HOUR
-    previous=same_day_anchor(previous,at)
-    anchor=same_day_anchor(bias_since,at)
-    local=at.astimezone(WARSAW)
-    session=local.replace(hour=START_HOUR,minute=0,second=0,microsecond=0).astimezone(timezone.utc)
-    windows={"last_hour":start}
+    previous=same_day_anchor(previous_at,at);anchor=same_day_anchor(bias_since,at)
+    session=at.astimezone(WARSAW).replace(hour=START_HOUR,minute=0,second=0,microsecond=0).astimezone(timezone.utc)
+    windows={"last_hour":at-timedelta(hours=1)}
     if previous and previous<at:windows["since_previous_analysis"]=previous
     if anchor and anchor<at:windows["since_bias"]=anchor
     if session<at:windows["session_to_now"]=session
-    symbol=lead_contracts(at)["YM=F"]
     try:
-        rows=db.get("api_price_bars",{"select":"symbol,bar_end,price","symbol":"eq."+symbol,
-             "bar_end":"gte."+(min(windows.values())-timedelta(minutes=5)).isoformat(),
-             "order":"bar_end.asc","limit":"1000"})
-        out={k:observed_change(rows,t,at,symbol) for k,t in windows.items()}
-        if any(v["status"]!="OK" for v in out.values()):
-            # A fallback quote is an observation, not a five-minute bar.
-            # Compare two points from the same provider only; never splice
-            # them with bars or use them for event-time/absorption sequences.
-            try:
-                snapshots=db.get("market_snapshots",{"select":"captured_at,payload",
-                     "captured_at":"gte."+(min(windows.values())-timedelta(minutes=30)).isoformat(),
-                     "order":"captured_at.desc","limit":"20"})
-            except Exception:snapshots=[]
-            points={"FMP":[],"Yahoo Finance":[]}
-            expected={"FMP":"FMP_QUOTE","Yahoo Finance":"YAHOO_QUOTE"}
-            for snap in snapshots:
-                q=(snap.get("payload") or {}).get("quotes",{}).get(symbol,{})
-                provider=q.get("provider")
-                if provider in points and q.get("status")==expected[provider] and q.get("quote_kind")=="POINT":
-                    points[provider].append({"symbol":symbol,"bar_end":q.get("bar_end"),"price":q.get("close")})
-            for k,t in windows.items():
-                if out[k]["status"]!="OK":
-                    usable=[]
-                    for provider,series in points.items():
-                        obs=observed_change(series,t,at,symbol)
-                        if obs["status"]=="OK":usable.append({**obs,"source":provider,"observation_kind":"POINT_QUOTES"})
-                    if usable:out[k]=max(usable,key=lambda x:dt(x["to"]))
+        rows=db.get("market_snapshots",{"select":"captured_at,payload",
+                "captured_at":"gte."+(min(windows.values())-timedelta(minutes=10)).isoformat(),
+                "order":"captured_at.desc","limit":"100"})
+        out={k:visual_change(rows,t,at,prior_hour=k=="last_hour") for k,t in windows.items()}
         if anchor:out["bias_anchor"]=anchor.isoformat()
         return out
-    except Exception:
-        return {"last_hour":{"status":"PRICE_READ_ERROR"}}
+    except Exception:return {"last_hour":{"status":"PRICE_READ_ERROR"}}
 
 
 def compare_market(observations,direction):
@@ -361,6 +352,7 @@ def reaction_state(db,signal,at=None,market=None,old=None):
                 (e.get("signal_policy")!=scoring.SESSION_POLICY or old.get("signal_policy")==scoring.SESSION_POLICY) and
                 same_day_anchor(old.get("bias_since"),at)==anchor and
                 (old.get("market_comparison") or {}).get("status")=="OPPOSITE" and
+                ((old.get("market_comparison") or {}).get("observation") or {}).get("symbol")=="OANDA:US30USD" and
                 relevant.get("since_bias",{}).get("status")!="OK" and
                 comparison.get("status")!="OPPOSITE"):
             comparison={**(old.get("market_comparison") or {}),"status":"OPPOSITE",

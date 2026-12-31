@@ -170,3 +170,21 @@ begin
   if public.monitor_reserve_api('hourly_analysis','gpt-6.2-sol',.21) is not null then raise exception 'Current cumulative cap bypass'; end if;
 end $$;
 select 'PASS 70 USD cumulative cap and 3.50 USD daily cap' as result;
+
+
+-- Visual observations share (not raise) the existing screening and global caps.
+truncate public.api_calls;
+\ir ../db/chart_vision_budget.sql
+do $$
+begin
+  if public.monitor_api_remaining()<>3.5 then raise exception 'Chart changed global cap'; end if;
+  if public.monitor_api_stage_remaining('chart_read','gpt-6.2-sol')<>.04 then raise exception 'Chart allowance'; end if;
+  if public.monitor_reserve_api('chart_read','gpt-6-luna',.01) is not null then raise exception 'Wrong chart model'; end if;
+  if public.monitor_reserve_api('chart_read','gpt-6.2-sol',.041) is not null then raise exception 'Chart cap bypass'; end if;
+  if public.monitor_reserve_api('chart_read','gpt-6.2-sol',.03) is null then raise exception 'Chart reservation refused'; end if;
+  if public.monitor_reserve_api('chart_read','gpt-6.2-sol',.001) is not null then raise exception 'Duplicate chart read'; end if;
+  if public.monitor_api_stage_remaining('hourly_screen','gpt-6-luna')<>.22 then raise exception 'Chart not sharing screen allowance'; end if;
+  if public.monitor_api_stage_remaining('hourly_analysis','gpt-6.2-sol')<>.75 then raise exception 'Chart reduced final call cap'; end if;
+  if public.monitor_api_remaining()<>3.47 then raise exception 'Chart not charged to daily ledger'; end if;
+end $$;
+select 'PASS chart reading within existing global and screening caps' as result;

@@ -225,7 +225,7 @@ class ImpulseTests(unittest.TestCase):
         sig={**self.signal(),"id":"new","asof":self.at.isoformat(),"evidence":{
             **self.signal()["evidence"],"signal_policy":"documented_active_v1","scoring_method":p.scoring.METHOD}}
         old={"information_direction":"UP","bias_since":anchor.isoformat(),
-             "market_comparison":{"status":"OPPOSITE","window":"since_bias","observation":{"status":"OK","pct":-.12}}}
+             "market_comparison":{"status":"OPPOSITE","window":"since_bias","observation":{"status":"OK","pct":-.12,"symbol":"OANDA:US30USD"}}}
         market={"bias_anchor":anchor.isoformat(),"since_bias":{"status":"MISSING_BASELINE"},
                 "last_hour":{"status":"OK","pct":.02}}
         with patch.object(p,"load_reaction",return_value={"status":"NO_CLEAR_REACTION"}):

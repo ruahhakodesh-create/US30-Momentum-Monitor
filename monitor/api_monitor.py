@@ -1,11 +1,11 @@
-"""Event-driven information monitor; YM prices stay in deterministic reaction checks."""
-import argparse, concurrent.futures, hashlib, json, os, re, unicodedata, uuid
+"""Event-driven information monitor; Price observations stay in deterministic reaction checks."""
+import argparse, concurrent.futures, hashlib, json, os, re, sys, unicodedata, uuid
 from datetime import date, datetime, timedelta
 from urllib.parse import urlsplit
 from pathlib import Path
 import requests
 from .common import DB, now, stamp, clean, NY, num
-from .market import read_feed, news_url, collect_events, HEALTHY_SOURCE_STATES, lead_contracts, summarize_bars
+from .market import read_feed, news_url, collect_events, HEALTHY_SOURCE_STATES
 from . import sources, bls, macro_watch, materiality, exa_research, impulse, information_coverage, analysis_window, directional_context, analysis_references, api_billing, token_budget, morning_weights
 
 LUNA="gpt-6-luna"
@@ -390,63 +390,20 @@ def merge_active(events,prev):
             by.setdefault(e["event_key"],e)
     return list(by.values())
 
-def yahoo_point_quote(meta,symbol,at):
-    """Use only the timestamped last trade for the *same dated* YM contract.
-    Metadata is an actual point observation, never a completed OHLC bar."""
-    if not callable(getattr(meta,"get",None)) or not re.fullmatch(r"YM[HMUZ][0-9]{2}\.CBT",symbol or ""):return None
-    if meta.get("symbol")!=symbol or meta.get("instrumentType")!="FUTURE" or meta.get("exchangeName") not in ("CBT","CBOT"):return None
-    price=num(meta.get("regularMarketPrice"));raw=meta.get("regularMarketTime")
-    # yfinance may supply an epoch integer or a timezone-aware Timestamp.
-    ts=sources.publication(num(raw) if num(raw) is not None else raw)
-    if not ts or ts[1]!="TIMESTAMP" or price is None or price<=0:return None
-    age=(at-ts[2]).total_seconds()/60
-    if age<0 or age>impulse.MAX_AGE_MIN:return None
-    return {"status":"YAHOO_QUOTE","provider":"Yahoo Finance","quote_kind":"POINT",
-            "bar_end":ts[2].isoformat(),"close":price,"age_min":round(age,1)}
-
-def collect_price_bars(db,symbol,at):
-    """Populate the green line with actual completed bars, independent of AI."""
-    import yfinance as yf
-    import math
-    ticker=yf.Ticker(symbol)
-    h=ticker.history(period="5d",interval="5m",auto_adjust=False,prepost=True,raise_errors=True)
-    quote=summarize_bars(h,at)
-    if h is not None and not h.empty:
-        rows=[]
-        for t,v in h["Close"].dropna().items():
-            end=t.to_pydatetime()+timedelta(minutes=5)
-            if end.tzinfo is None or end>at:continue
-            val=float(v)
-            if not math.isfinite(val) or val<=0:continue
-            rows.append({"symbol":symbol,"bar_end":end.isoformat(),"price":val,"captured_at":at.isoformat()})
-        for i in range(0,len(rows),200):db.upsert("api_price_bars",rows[i:i+200])
-        db.call("DELETE","api_price_bars",params={"bar_end":"lt."+(at-timedelta(days=30)).isoformat()})
-    if quote.get("status")!="OK":
-        try:point=yahoo_point_quote(ticker.history_metadata,symbol,at)
-        except Exception:point=None
-        if point:
-            return {**point,"completed_bar_status":quote.get("status"),"last_completed_bar":quote.get("bar_end")}
-    return {k:quote[k] for k in ("status","bar_end","close","age_min") if k in quote}
-
 def collect_market(db):
-    at=now();contracts=lead_contracts(at);symbol=contracts["YM=F"]
-    try:
-        quote=collect_price_bars(db,symbol,at)
-    except Exception as e:quote={"status":type(e).__name__}
-    quote.setdefault("provider","Yahoo Finance");quote.setdefault("quote_kind","COMPLETED_BAR")
-    primary_status=quote.get("status");fallback_status="NOT_NEEDED"
-    if primary_status not in ("OK","YAHOO_QUOTE"):
-        try:
-            fallback,fallback_status=sources.fmp_ym_quote(db,symbol,at)
-            if fallback:quote=fallback
-        except Exception as e:fallback_status=type(e).__name__
+    from . import chart_vision
+    at=now()
+    quote=chart_vision.read(db, sys.modules[__name__], at)
+    quote.setdefault("provider",chart_vision.PROVIDER)
     events,health=collect_events(db)
+    captured=now()
     bucket=at.replace(minute=at.minute//5*5,second=0,microsecond=0).isoformat()
-    db.upsert("market_snapshots",[{"bucket":bucket,"captured_at":at.isoformat(),
-       "payload":{"source":quote.get("provider"),"dated_contracts":contracts,
-                  "quotes":{symbol:quote},"primary_quote_status":primary_status,"fallback_quote_status":fallback_status,
-                  "event_sources":health,"event_count":events}}])
-    return {"quote_status":quote.get("status"),"quote_provider":quote.get("provider"),"quote_fallback":fallback_status,"events":events,"event_sources":{k:v.get("status") for k,v in health.items()}}
+    db.upsert("market_snapshots",[{"bucket":bucket,"captured_at":captured.isoformat(),
+        "payload":{"source":quote["provider"],"quotes":{chart_vision.SYMBOL:quote},
+                   "primary_quote_status":quote["status"],"fallback_quote_status":"DISABLED",
+                   "event_sources":health,"event_count":events}}])
+    return {"quote_status":quote["status"],"quote_provider":quote["provider"],"quote_fallback":"DISABLED",
+            "events":events,"event_sources":{k:v.get("status") for k,v in health.items()}}
 
 def source_rank(payload):
     """Prefer a usable original over an aggregator for the identical title.
