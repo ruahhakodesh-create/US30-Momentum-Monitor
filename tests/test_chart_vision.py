@@ -36,18 +36,31 @@ class ChartVision(unittest.TestCase):
             self.assertEqual(v.read(Mock(),api,self.at)["status"],"VISION_AUTH_UNAVAILABLE")
         capture.assert_not_called();api.api_request.assert_not_called()
 
-    def test_budgeted_request_contains_one_image(self):
+    def test_budgeted_request_contains_two_images(self):
         api=Mock();api.stage_remaining.return_value=.04
         api.count_analysis_input.return_value=3000
         api.api_request.return_value=(self.good,set())
-        with patch.object(v,"capture",return_value=(b"sample",self.at)):
+        with patch.object(v,"capture",return_value=(b"sample",b"hover",self.at)):
             self.assertEqual(v.read(Mock(),api,self.at)["status"],"VISION_QUOTE")
         api.api_request.assert_called_once()
         prepared=api.api_request.call_args.kwargs["prepared"]
         self.assertEqual(prepared[0]["input"][0]["content"][1]["type"],"input_image")
+        self.assertEqual(prepared[0]["input"][0]["content"][2]["type"],"input_image")
         self.assertIn("json",prepared[0]["input"][0]["content"][0]["text"].lower())
         self.assertLessEqual(prepared[-1],.04)
         self.assertEqual(api.api_request.call_args.args[1:3],(v.MODEL,v.STAGE))
+
+    def test_pointer_targets_visible_price_label_not_dashed_line(self):
+        from PIL import Image,ImageDraw
+        from io import BytesIO
+        im=Image.new("RGB",(587,311),(8,12,16));d=ImageDraw.Draw(im)
+        for x in range(0,520,3):d.point((x,227),fill=(34,167,220))
+        b=BytesIO();im.save(b,format="PNG")
+        self.assertIsNone(v.cursor_for_quote(b.getvalue()))
+        d.rectangle((522,219,580,236),fill=(34,167,220))
+        b=BytesIO();im.save(b,format="PNG")
+        self.assertEqual(v.cursor_for_quote(b.getvalue()),(516,227))
+        self.assertEqual(v.validate({"status":"NO_DATA","reason_code":"TIME_UNREADABLE"},self.at)["reason"],"TIME_UNREADABLE")
 
     def test_compare_two_hourly_points_never_mix_old_market(self):
         def snap(t,p):
