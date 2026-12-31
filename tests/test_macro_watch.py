@@ -119,6 +119,25 @@ class FastMacroTests(unittest.TestCase):
         self.assertEqual(m.dol_due(cal,at+timedelta(days=1)),[])
         self.assertTrue(m.dol_due({"entries":[],"health":{"DOL":"HTTP_403"}},at)[0]["probe_only"])
 
+    def test_dol_fred_fallback_requires_new_vintage(self):
+        from datetime import date
+        target=datetime(2026,12,31,13,30,tzinfo=timezone.utc);at=target+timedelta(hours=1)
+        item=m.calendar_row(m.DOL_GROUP,"US jobless claims",target,m.FRED_DOL_RELEASE)
+        def observations(sid,day,ref,key):
+            out={ref-timedelta(days=7):182000.0}
+            if day==date(2026,12,31):out[ref]=188000.0
+            return out,"OK"
+        with patch.dict("os.environ",{"FRED_API_KEY":"test"}),patch.object(m,"fred_dol_observations",side_effect=observations),patch.object(m,"get",return_value=(None,"HTTP_403")):
+            docs,status=m.probe(m.DOL_GROUP,target,item,at)
+            self.assertEqual(status,"OK");self.assertEqual(docs[0]["publication_precision"],"API_OBSERVED_AT")
+            self.assertIsNone(docs[0]["publication_time"]);self.assertEqual(docs[0]["reference_period"],"2026-12-26")
+            self.assertIn("188,000",docs[0]["excerpt"])
+            row=m.as_event(m.DOL_GROUP,docs[0],target,at,item)
+            with patch.object(m,"now",return_value=at):self.assertTrue(m.direct_evidence(row))
+            self.assertFalse(m.probe(m.DOL_GROUP,target,{**item,"probe_only":True},at)[0])
+        with patch.dict("os.environ",{"FRED_API_KEY":"test"}),patch.object(m,"fred_dol_observations",side_effect=lambda sid,day,ref,key:({ref:188000.,ref-timedelta(days=7):182000.},"OK")):
+            self.assertFalse(m.get_dol_fred(target,at,item)[0])
+
     def test_direct_evidence_refuses_other_host(self):
         d={"url":"https://evil.example/data","title":"EIA","excerpt":"data","reference_period":"2026-12-18","publication_precision":"API_OBSERVED_AT"}
         row=m.as_event("EIA_GAS",d,self.target,self.at,self.gas)
