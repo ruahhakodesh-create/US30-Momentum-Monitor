@@ -117,42 +117,30 @@ jobs:
             const token = await core.getIDToken();
             core.setSecret(token);
             core.setOutput('token', token);
-      - name: Verify the actual screenshot using free image token counting
+      - name: Check budgeted single visual reading after input fix
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           VERCEL_OIDC_TOKEN: ${{ steps.dashboard_token.outputs.token }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
         run: |
           python - <<'PY'
-          import base64, io, os, re, requests
-          from PIL import Image
-          from monitor import chart_vision as c
-          try:
-              raw,captured=c.capture()
-          except Exception as e:
-              print("CAPTURE_ERROR",type(e).__name__,str(e) if isinstance(e,c.CaptureUnavailable) else "",flush=True)
-              raise SystemExit(1)
-          im=Image.open(io.BytesIO(raw)); im.load()
-          print("CAPTURE_OK",im.format,im.mode,im.size,len(raw),flush=True)
-          def count(label,raw,fmt,detail="high",canonical=False):
-              img={"type":"input_image","image_url":"data:image/"+fmt+";base64,"+base64.b64encode(raw).decode(),"detail":detail}
-              msg={"type":"message","role":"user","content":[{"type":"input_text","text":"Capture time (Warsaw): "+captured.astimezone(c.WARSAW).isoformat()},img]}
-              if canonical:msg.pop("type")
-              body={"model":c.MODEL,"instructions":c.PROMPT,"input":[msg],"reasoning":{"effort":"low"},"text":{"format":{"type":"json_object"}}}
-              r=requests.post("https://api.openai.com/v1/responses/input_tokens",headers={"Authorization":"Bearer "+os.environ["OPENAI_API_KEY"]},json=body,timeout=30)
-              try:d=r.json()
-              except Exception:d={}
-              e=d.get("error",{})
-              # Never log the image, credentials, or raw provider response.
-              message=str(e.get("message",""))
-              if "data:image" in message or os.environ["OPENAI_API_KEY"] in message or len(message)>300:message="[redacted]"
-              print("IMAGE_COUNT",label,fmt,len(raw),r.status_code,d.get("input_tokens"),e.get("type"),e.get("param"),message,flush=True)
-              return r.ok
-          ok=count("original",raw,"png")
-          if not ok:
-              buf=io.BytesIO();im.convert("RGB").save(buf,format="PNG",optimize=True)
-              ok=count("rgb_png",buf.getvalue(),"png")
-              buf=io.BytesIO();im.convert("RGB").save(buf,format="JPEG",quality=95,subsampling=0)
-              jpeg=buf.getvalue()
-              j=count("rgb_jpeg",jpeg,"jpeg")
-              if not j:count("canonical_auto_jpeg",jpeg,"jpeg","auto",True)
+          from monitor import chart_vision as c, api_monitor as api
+          from monitor.common import DB,now
+          old_count=api.count_analysis_input
+          old_request=api.api_request
+          def verified_count(body):
+              n=old_count(body)
+              print("CHART_FREE_INPUT_COUNT",n,flush=True)
+              if n is None:raise RuntimeError("Free image count rejected")
+              return n
+          def show_request(*args,**kwargs):
+              result,sources=old_request(*args,**kwargs)
+              print("VISION_FIELDS",{k:result.get(k) for k in ("status","instrument","price_label","header_price","latest_local","uncertainty_minutes")},flush=True)
+              return result,sources
+          api.count_analysis_input=verified_count
+          api.api_request=show_request
+          db=DB()
+          quote=c.read(db,api,now())
+          print("CHART_TEST_RESULT",quote,flush=True)
           PY
