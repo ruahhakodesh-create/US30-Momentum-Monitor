@@ -1,6 +1,6 @@
 """Intraday observations and high-impact event discovery. No LLM."""
-import hashlib, re
-from datetime import date, timedelta, timezone
+import hashlib, re, threading, time
+from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
 import pandas as pd
@@ -35,12 +35,55 @@ HEALTHY_SOURCE_STATES={"OK","NO_RECENT_ITEMS","NO_RESULTS"}
 BLS_MIRROR="https://blsmon1.bls.gov/feed/bls_latest.rss"
 def news_url(q,wide=False):
     return "https://news.google.com/rss/search?"+requests.compat.urlencode({"q":q+" when:"+("7d" if wide else "1d"),"hl":"en-US","gl":"US","ceid":"US:en"})
+# The RSS search endpoint is shared by broad and company discovery. Serialize
+# requests to that host; other publishers and official APIs remain concurrent.
+# Limit waits and retry at most once per query, honoring explicit Retry-After.
+class GoogleFeedGate:
+    interval=1.5
+    max_wait=20.0
+    max_backoff=40.0
+    def __init__(self):
+        self.lock=threading.Lock();self.next_at=0.0;self.cooldown=0.0;self.backoff_used=0.0
+    def retry_delay(self,response):
+        raw=response.headers.get("Retry-After")
+        if raw:
+            try:return max(0.0,float(raw))
+            except (TypeError,ValueError):
+                try:return max(0.0,(parsedate_to_datetime(raw)-datetime.now(timezone.utc)).total_seconds())
+                except (TypeError,ValueError,OverflowError):pass
+        return 6.0
+    def get(self,url,**kwargs):
+        with self.lock:
+            for attempt in range(2):
+                now_mono=time.monotonic()
+                wait=max(0.0,self.next_at-now_mono)
+                penalty=max(0.0,self.cooldown-now_mono)
+                if penalty>self.max_wait or self.backoff_used+penalty>self.max_backoff:
+                    return None,attempt
+                if wait:time.sleep(wait)
+                self.backoff_used+=penalty
+                response=requests.get(url,**kwargs)
+                self.next_at=time.monotonic()+self.interval
+                if response.status_code!=429:return response,attempt
+                delay=self.retry_delay(response)
+                self.cooldown=time.monotonic()+max(self.interval,delay)
+                self.next_at=max(self.next_at,self.cooldown)
+                if attempt or delay>self.max_wait or self.backoff_used+delay>self.max_backoff:return response,attempt
+            return response,attempt
+
+_GOOGLE_FEEDS=GoogleFeedGate()
+
 def read_feed(name,url,at,wide=False,official=False):
     try:
-        res=requests.get(url,timeout=18,headers={"User-Agent":"Mozilla/5.0 (compatible; US30 research monitor)","Accept":"application/rss+xml, application/atom+xml, application/xml, text/xml, */*"})
+        options={"timeout":18,"headers":{"User-Agent":"Mozilla/5.0 (compatible; US30 research monitor)","Accept":"application/rss+xml, application/atom+xml, application/xml, text/xml, */*"}}
+        google=(urlsplit(url).hostname or "").lower()=="news.google.com"
+        if google:
+            res,retries=_GOOGLE_FEEDS.get(url,**options)
+            if res is None:return [],{"status":"RATE_LIMIT_DEFERRED","count":0,"url":url,"retry_count":retries}
+        else:res=requests.get(url,**options);retries=0
         res.raise_for_status()
         f=feedparser.parse(res.content)
-        meta={"http_status":res.status_code,"received":len(f.entries),"url":url}
+        meta={"http_status":res.status_code,"received":len(f.entries),"url":url,"retry_count":retries}
         if not f.version or f.bozo:
             return [],{**meta,"status":"INVALID_FEED","count":0}
         rows=[]; dated=0; old=0; latest=None; invalid=0
@@ -64,7 +107,7 @@ def read_feed(name,url,at,wide=False,official=False):
         else:state="INVALID_ENTRIES"
         return rows,{**meta,"status":state,"count":len(rows),"old_count":old,"invalid_count":invalid,"latest_published_at":latest.isoformat() if latest else None}
     except requests.HTTPError as e:
-        return [],{"status":"HTTP_ERROR","http_status":e.response.status_code if e.response is not None else None,"count":0,"url":url}
+        return [],{"status":"HTTP_ERROR","http_status":e.response.status_code if e.response is not None else None,"count":0,"url":url,"retry_count":locals().get("retries",0)}
     except Exception as e:
         return [],{"status":type(e).__name__,"count":0,"url":url}
 def collect_events(db,wide=False):
