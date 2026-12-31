@@ -220,7 +220,59 @@ def extract_dol(text,target,at,url):
             "publication_time":when.isoformat(),"publication_precision":"TIMESTAMP","reference_period":ref.isoformat()}
 
 
-def get_dol(target,at):
+DOL_FRED_SERIES={"ICSA":("Initial claims",0,"persons"),"IC4WSA":("Initial claims, 4-week average",0,"persons"),
+                 "CCSA":("Continuing claims",7,"persons"),"CC4WSA":("Continuing claims, 4-week average",7,"persons"),
+                 "IURSA":("Insured unemployment rate",7,"percent")}
+
+
+def fred_dol_observations(series,day,ref,key):
+    """Point-in-time vintage, so a later revision cannot masquerade as release data."""
+    try:
+        r=requests.get("https://api.stlouisfed.org/fred/series/observations",params={"series_id":series,"api_key":key,
+            "file_type":"json","realtime_start":day.isoformat(),"realtime_end":day.isoformat(),
+            "observation_start":(ref-timedelta(days=14)).isoformat(),"observation_end":ref.isoformat(),"sort_order":"desc","limit":3},
+            timeout=(4,9),allow_redirects=False)
+        if r.status_code!=200:return {},"HTTP_"+str(r.status_code)
+        out={}
+        for item in r.json()["observations"]:
+            d=date.fromisoformat(item["date"]);v=float(item["value"]) if item["value"]!="." else None
+            if v is not None and 0<=v<float("inf") and d<=ref:out[d]=v
+        return out,"OK"
+    except Exception as e:return {},type(e).__name__
+
+
+def get_dol_fred(target,at,scheduled):
+    key=os.getenv("FRED_API_KEY","").strip()
+    if not key:return [],"NO_FRED_KEY"
+    if not scheduled or scheduled.get("probe_only") or not scheduled.get("source"):return [],"NO_CONFIRMED_SCHEDULE"
+    day=target.astimezone(NY).date()
+    ref=day-timedelta(days=(day.weekday()-5)%7 or 7)
+    series={};prior={};statuses={}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+        jobs={(sid,offset):pool.submit(fred_dol_observations,sid,day-timedelta(days=offset),ref-timedelta(days=lag),key)
+              for sid,(_,lag,_) in DOL_FRED_SERIES.items() for offset in (0,1)}
+        for (sid,offset),f in jobs.items():
+            data,status=f.result();(prior if offset else series)[sid]=data;statuses[sid+str(offset)]=status
+    # Require new headline periods and all five seasonally adjusted series;
+    # prior-day observation must not already contain the new headline period.
+    for sid,(_,lag,_) in DOL_FRED_SERIES.items():
+        expected=ref-timedelta(days=lag)
+        if expected not in series[sid] or expected-timedelta(days=7) not in series[sid]:
+            return [],"FRED_NOT_CURRENT_"+sid+"_"+statuses[sid+"0"]
+        if statuses[sid+"1"]!="OK" or expected in prior[sid]:return [],"FRED_NO_NEW_VINTAGE_"+sid
+    lines=["U.S. Department of Labor / Employment and Training Administration weekly claims, official series via FRED.",
+           f"Scheduled release: {target.isoformat()}; FRED vintage {day.isoformat()} observed {at.isoformat()}. Values seasonally adjusted; no actual publication timestamp inferred."]
+    for sid,(label,lag,unit) in DOL_FRED_SERIES.items():
+        expected=ref-timedelta(days=lag);prev=expected-timedelta(days=7);values=series[sid];old=prior[sid].get(prev)
+        line=f"{label} ({sid}, {unit}) week ending {expected}: {values[expected]:,.10g}; previous week {prev} revised/current vintage: {values[prev]:,.10g}"
+        if old is not None:line+=f"; prior vintage: {old:,.10g}; revision: {values[prev]-old:+,.10g}"
+        line+=f"; source https://fred.stlouisfed.org/series/{sid}."
+        lines.append(line)
+    return [{"title":"US unemployment insurance weekly claims — "+day.isoformat(),"url":FRED_DOL_RELEASE,"excerpt":"\n".join(lines),
+             "publication_time":None,"publication_precision":"API_OBSERVED_AT","reference_period":ref.isoformat()}],"OK"
+
+
+def get_dol(target,at,scheduled=None):
     from pypdf import PdfReader
     statuses=[];day=target.astimezone(NY).date()
     if target>at:return [],"BEFORE_RELEASE"
@@ -235,7 +287,9 @@ def get_dol(target,at):
         except Exception as e:statuses.append(type(e).__name__);continue
         if doc:return [doc],"OK"
         statuses.append("NOT_CURRENT_RELEASE")
-    return [],";".join(statuses)
+    docs,status=get_dol_fred(target,at,scheduled)
+    if docs:return docs,status
+    return [],";".join(statuses+[status])
 
 
 def dol_event_id(target):
@@ -513,7 +567,7 @@ def parse_eia_oil(text,target,at,scheduled):
             "publication_time":None,"publication_precision":"API_OBSERVED_AT","reference_period":ref.isoformat()}
 
 def probe(group,target,scheduled,at):
-    if group==DOL_GROUP:return get_dol(target,at)
+    if group==DOL_GROUP:return get_dol(target,at,scheduled)
     if group.startswith("BLS_"):
         d,status=get_bls(group,target,at);return ([d] if d else []),status
     if group in FEEDS:return feed_docs(group,target,at)
@@ -551,7 +605,10 @@ def direct_evidence(row):
     g=e.get("group");u=e.get("url");host=urlsplit(u or "").hostname
     valid=(g in HOSTS and host in HOSTS[g]) or (str(g).startswith("BLS_") and host in BLS_HOSTS) or (g=="EIA_GAS" and u==EIA_GAS) or (g=="EIA_OIL" and u in (EIA_OIL,EIA_OIL_CSV))
     if g==DOL_GROUP:
-        try:valid=u in (DOL_LATEST,dol_archive(datetime.fromisoformat(e["publication_time"]).astimezone(NY).date()))
+        try:
+            if u==FRED_DOL_RELEASE:
+                valid=e.get("publication_precision")=="API_OBSERVED_AT" and e.get("schedule_confirmed") is True and bool(e.get("reference_period"))
+            else:valid=u in (DOL_LATEST,dol_archive(datetime.fromisoformat(e["publication_time"]).astimezone(NY).date()))
         except (ValueError,TypeError,KeyError):valid=False
     if not valid or not e.get("excerpt") or e.get("origin")!="DIRECT_MACRO_RELEASE":return []
     try:
