@@ -136,11 +136,49 @@ class HourlyTests(unittest.TestCase):
         full,ds,hs,cur,n=h.incremental_packet(data,[d],[head],None,{})
         self.assertEqual(full,data);self.assertEqual(n,0)
         cur["id"]="old"
-        prior={"id":"old","asof":self.at.isoformat(),"direction":"NO_DATA","risk":"HIGH","headline":"Test","reason":"Test","evidence":{"assessments":[{"ticker":t} for t in self.roster],"active_events":[{"event_key":d["key"]}]}}
+        prior={"id":"old","asof":self.at.isoformat(),"direction":"NO_DATA","risk":"HIGH","headline":"Test","reason":"Test","evidence":{"assessments":[{"ticker":t,"fundamental":"UP","fundamental_impact":1,"fundamental_reason":"Wzrost EPS","daily":"DOWN","daily_impact":3,"combined":"DOWN","combined_impact":2,"daily_reason":"PRIOR_DAILY_SENTINEL"} for t in self.roster],"active_events":[{"event_key":d["key"]}]}}
         fresh={**head,"id":"H2","title":"New source report"}
         pack,ds,hs,cur,n=h.incremental_packet(data,[d],[head,fresh],prior,cur)
         self.assertEqual(ds,[d]);self.assertEqual(hs,[fresh]);self.assertEqual(n,1)
         self.assertTrue(pack["companies"]["unchanged"])
+        self.assertEqual(pack["companies"]["rows"][0],{"ticker":self.roster[0],"weight":1/30,"f":1,"fr":"Wzrost EPS"})
+        self.assertNotIn("previous_complete_analysis",pack)
+        self.assertNotIn("PRIOR_DAILY_SENTINEL",str(pack))
+        self.assertNotIn("combined_impact",str(pack))
+        self.assertNotIn("daily_impact",str(pack))
+        self.assertNotIn("NO_DATA",str(pack))
+        self.assertEqual(pack["source_packet_mode"],"INCREMENTAL")
         full,ds,hs,cur,n=h.incremental_packet(data,[d],[head,fresh],prior,{**cur,"id":"old"},True)
         self.assertEqual(hs,[head,fresh]);self.assertEqual(n,0)
+    def test_retains_earlier_citations_even_after_latest_model_drops_them(self):
+        d={**self.docs[0],"aliases":[]}
+        counter={**d,"id":"D1","key":"earlier-counterfact","text":"Countervailing material source text"}
+        unreferenced={**d,"id":"D2","key":"uncited","text":"Earlier unreferenced source"}
+        data={"session_start":self.at.isoformat(),"companies":h.fundamentals(self.fund)}
+        prev={"id":"old","evidence":{"assessments":[{"ticker":t,"daily":"DOWN","fundamental":"UP","fundamental_impact":1,"fundamental_reason":"EPS"} for t in self.roster],"active_events":[{"event_key":"real"}]}}
+        _,_,_,cursor,_=h.incremental_packet(data,[d,counter,unreferenced],[],None,{})
+        cursor=h.retain_sources({**cursor,"id":"old","version":h.LEGACY_PACKET_VERSION},[{"evidence":{"active_events":[{"event_key":"earlier-counterfact"}]}}])
+        fresh={**unreferenced,"id":"D3","key":"new","text":"New complete source"}
+        packet,selected,_,state,reused=h.incremental_packet(data,[d,counter,unreferenced,fresh],[],prev,cursor)
+        self.assertEqual([x["id"] for x in selected],["D0","D1","D3"])
+        self.assertEqual(reused,1)
+        self.assertEqual(state["retained_doc_keys"],["earlier-counterfact","real"])
+        self.assertNotIn("previous_complete_analysis",packet)
+        next_day={**data,"session_start":(self.at+timedelta(days=1)).isoformat()}
+        _,ds,_,new_state,_=h.incremental_packet(next_day,[d,counter,unreferenced,fresh],[],prev,cursor)
+        self.assertEqual(len(ds),4)
+        self.assertNotIn("retained_doc_keys",new_state)
+
+    def test_comparison_is_local_and_tracks_changed_grades(self):
+        out,_,impact,_,_=h.normalize(self.result,self.fund,self.docs,[],self.policy)
+        prev={"asof":self.at.isoformat(),"evidence":{"signal_policy":h.SIGNAL_POLICY,"weight_date":"2026-12-22","weighted_impact":{"daily":{"net":-.5}},"assessments":[{**a} for a in out["assessments"]]}}
+        prior_row=prev["evidence"]["assessments"][0];prior_row.update(daily="NEUTRAL",daily_impact=0)
+        change=h.pressure_change(prev,out,impact,"2026-12-22")
+        self.assertEqual(change["changed_tickers"],[self.roster[0]])
+        self.assertAlmostEqual(change["delta"],impact["daily"]["net"]+.5)
+        self.assertFalse(change["weights_changed"])
+        self.assertTrue(h.pressure_change(prev,out,impact,"2026-12-23")["weights_changed"])
+        self.assertEqual(prior_row["daily"],"NEUTRAL")
+        self.assertIsNone(h.pressure_change(None,out,impact,"2026-12-23"))
+
 if __name__=="__main__":unittest.main()
