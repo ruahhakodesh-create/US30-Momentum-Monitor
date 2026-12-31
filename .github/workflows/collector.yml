@@ -127,7 +127,7 @@ jobs:
           import base64
           from monitor import chart_vision as c,sources
           from monitor.common import DB
-          image,t=c.capture()
-          sources.put(DB(),"chart_capture_diagnostic_20261231",{"at":t.isoformat(),"png":base64.b64encode(image).decode("ascii")})
-          print("PRIVATE_CHART_CAPTURE_OK",len(image),flush=True)
+          image,hover,t=c.capture()
+          sources.put(DB(),"chart_capture_diagnostic_20261231",{"at":t.isoformat(),"png":base64.b64encode(image).decode("ascii"),"hover":base64.b64encode(hover).decode("ascii") if hover else None})
+          print("PRIVATE_CHART_CAPTURE_OK",len(image),"cursor_image",bool(hover),flush=True)
           PY
