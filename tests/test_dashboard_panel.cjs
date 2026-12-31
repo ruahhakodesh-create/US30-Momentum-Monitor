@@ -171,3 +171,7 @@ v=ctx.view(separated);assert.match(v.unknown,/0,00/);assert.match(v.sourceLimits
 ctx.render(separated);assert.match(elements.get('sourceLimitsValue').textContent,/41,23/);assert.equal(elements.get('pressureChangeNote').hidden,false);
 v=ctx.view({...separated,run:{...separated.run,informationCoverage:{covered_count:30}}});assert.equal(v.sourceLimitsValue,'—');
 console.log('PASS independent assessment comparison and separate measured source limitations');
+
+const incomplete=ctx.view({...separated,run:{...separated.run,status:'ERROR',error:'Incomplete model response hourly_analysis max_output_tokens'}});
+assert.equal(incomplete.status,'Nieukończona analiza AI');assert.equal(incomplete.direction,'WSTRZYMANY');assert.match(incomplete.notice,/limit długości odpowiedzi/);assert.equal(incomplete.statusTone,'red');
+console.log('PASS incomplete response is explicitly stale, not current pressure');
