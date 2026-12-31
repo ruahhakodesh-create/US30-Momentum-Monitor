@@ -129,7 +129,7 @@ def read(db, api, at):
         return {"status": "WIDGET_UNAVAILABLE"}
     body = {"model": MODEL, "store": False, "instructions": PROMPT,
             "input": [{"type":"message","role":"user","content":[
-                {"type":"input_text","text":"Capture time (Warsaw): "+captured.astimezone(WARSAW).isoformat()},
+                {"type":"input_text","text":"Return exactly one JSON object. Capture time (Warsaw): "+captured.astimezone(WARSAW).isoformat()},
                 {"type":"input_image","image_url":"data:image/png;base64,"+base64.b64encode(image).decode("ascii"),"detail":"high"}]}],
             "reasoning":{"effort":"low"}, "max_output_tokens":MAX_OUTPUT,
             "text":{"format":{"type":"json_object"}}, "prompt_cache_options":{"mode":"explicit"}}
