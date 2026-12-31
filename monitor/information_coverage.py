@@ -103,9 +103,20 @@ def assess(roster, health, metrics, reviews, pending, tracked=(), at=None):
             "unclassified_total": len(remaining)}
 
 
-def summarize(policy, weights):
+def summarize(policy, weights, health=None):
     rows = policy["companies"]
+    # Measured data transport degradation, not probability of missing news.
+    # Count the weight of each affected constituent once, even when multiple
+    # channels fail. A working alternate keeps COVERED but not full redundancy.
+    limited=[t for t,r in rows.items() if any(not c["usable"] for c in r["channels"].values())]
+    gaps=[t for t,r in rows.items() if r["transport"]!="COVERED"]
+    broad_limited=sorted(k for k,v in (health or {}).items() if not k.startswith(CHANNELS) and v not in USABLE)
     return {
+        "source_limit_method":"measured_channel_redundancy_v1",
+        "limited_channel_weight":round(sum(weights[t] for t in limited),6),
+        "limited_channel_tickers":limited,
+        "source_gap_weight":round(sum(weights[t] for t in gaps),6),
+        "broad_limited_channels":broad_limited,
         "method": METHOD,
         "covered_count": sum(r["transport"] == "COVERED" for r in rows.values()),
         "covered_weight": round(sum(weights.get(t, 0) for t, r in rows.items() if r["transport"] == "COVERED"), 6),
