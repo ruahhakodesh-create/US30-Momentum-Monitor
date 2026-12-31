@@ -1,7 +1,7 @@
 name: US30 source quality validation
 on:
   push:
-    branches: [collector-source-reliability-v1]
+    branches: [source-quality-upgrade]
     paths: ['.github/workflows/source-quality-probe.yml']
   workflow_dispatch:
 permissions:
@@ -19,32 +19,43 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m compileall -q monitor tests
       - run: python -m unittest discover -s tests -v
-      - name: Live collector probe (memory only, no API keys or AI)
+      - name: Live read-only source checks without LLM
+        env:
+          FMP_API_KEY: ${{ secrets.FMP_API_KEY }}
         run: |
           python - <<'PY'
-          import json,time
-          from collections import Counter
-          from monitor import sources, market, api_monitor
+          from monitor import sources
           from monitor.common import BASELINE
+          from collections import Counter
+          import json
           class ProbeDB:
-              def __init__(self):self.events={}
+              def __init__(self):self.data={};self.events={}
+              def get(self,table,params):
+                  if table=='api_monitor_control':
+                      key=params.get('key','')[3:]
+                      return [{'payload':self.data[key]}] if key in self.data else []
+                  return []
               def upsert(self,table,rows,ignore=False):
-                  if table=='market_events':
+                  if table=='api_monitor_control':
+                      for r in rows:self.data[r['key']]=r['payload']
+                  elif table=='market_events':
                       for r in rows:self.events[r['id']]=r
           db=ProbeDB()
-          start=time.monotonic()
           primary=sources.collect_primary(db,BASELINE)
-          fields=('status','recent_rows','dated_links','received','method','http_status','latest_published_at','fallback')
-          print('PRIMARY_SOURCE_RESULTS',json.dumps({k:{x:v.get(x) for x in fields} for k,v in primary.items()}),flush=True)
-          print('PRIMARY_EVENT_COUNT',len(db.events),'SECONDS',round(time.monotonic()-start,1),flush=True)
+          print('PRIMARY_SOURCE_RESULTS',json.dumps({k:{x:v.get(x) for x in ('status','recent_rows','dated_links','received','method','http_status','latest_published_at')} for k,v in primary.items()}),flush=True)
+          print('PRIMARY_EVENT_COUNT',len(db.events),flush=True)
           assert len([k for k in primary if k.startswith('ir_')])==30
-          assert any(v.get('status') in ('OK','NO_RECENT_ITEMS') for v in primary.values())
-          start=time.monotonic()
-          _,broad=market.collect_events(db)
-          names=dict(zip('AAPL AMGN AMZN AXP BA CAT CRM CSCO CVX DIS GOOGL GS HD HON IBM JNJ JPM KO MCD MMM MRK MSFT NKE NVDA PG SHW TRV UNH V WMT'.split(),['Apple Inc.','Amgen Inc.','Amazon.com, Inc.','American Express Company','The Boeing Company','Caterpillar Inc.','Salesforce, Inc.','Cisco Systems, Inc.','Chevron Corporation','The Walt Disney Company','Alphabet Inc.','The Goldman Sachs Group, Inc.','The Home Depot, Inc.','Honeywell International Inc.','International Business Machines Corporation','Johnson & Johnson','JPMorgan Chase & Co.','The Coca-Cola Company',"McDonald's Corporation",'3M Company','Merck & Co., Inc.','Microsoft Corporation','NIKE, Inc.','NVIDIA Corporation','The Procter & Gamble Company','The Sherwin-Williams Company','The Travelers Companies, Inc.','UnitedHealth Group Incorporated','Visa Inc.','Walmart Inc.']))
-          metrics={}
-          health=api_monitor.collect_company_news(db,{'rows':[{'ticker':t,'info':{'longName':names[t]}} for t in BASELINE]},metrics)
-          print('DISCOVERY_RESULTS',json.dumps({k:{x:v.get(x) for x in ('status','http_status','count','retry_count')} for k,v in {**broad,**metrics}.items()}),flush=True)
-          print('DISCOVERY_SUMMARY',dict(Counter(health.values())),'UNIQUE_EVENTS',len(db.events),'SECONDS',round(time.monotonic()-start,1),flush=True)
-          assert len([k for k in health if k.startswith('company_')])==30
+          assert any(v.get('status') in ('OK','NO_RECENT_ITEMS') for v in primary.values()),'No usable official sources'
+          yahoo=sources.collect_yahoo(db,BASELINE,'market')
+          print('YAHOO_COVERAGE',dict(Counter(v['status'] for v in yahoo.values())),flush=True)
+          print('YAHOO_ROWS',sum(v.get('recent_rows',0) for v in yahoo.values()),flush=True)
+          calendar=sources.macro_context(db)
+          print('CALENDAR_STATUS',calendar['vendor_calendar_status'],calendar['official_schedule_health'],'SCHEDULE_ROWS',len(calendar['official_release_schedule']),'VENDOR_ROWS',len(calendar['vendor_events']),flush=True)
+          fmp=sources.fmp_daily(db,['AAPL'])
+          print('FMP_AAPL_STATUS',fmp['AAPL']['status'],flush=True)
+          assert len(db.events)>0,'No observable news rows'
           PY
+
+# Revalidate after restricting date parsing to the individual release.
+
+# Revalidate direct issuer RSS discovery and first-seen latency tracking.
