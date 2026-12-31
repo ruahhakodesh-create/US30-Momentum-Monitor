@@ -1,0 +1,54 @@
+name: US30 free image input diagnostic
+on:
+  push:
+    branches: [chart-input-probe-v1]
+    paths: ['.github/workflows/free-image-input-check.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Probe documented image input variants (token count only)
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, struct, urllib.request, urllib.error, zlib
+          key=os.environ["OPENAI_API_KEY"]
+          def call(path,payload=None,method="POST",ctype="application/json"):
+              data=(json.dumps(payload).encode() if isinstance(payload,dict) else payload)
+              req=urllib.request.Request("https://api.openai.com/v1/"+path,data=data,method=method,headers={"Authorization":"Bearer "+key,"Content-Type":ctype})
+              try:
+                  with urllib.request.urlopen(req,timeout=25) as r:return r.status,json.load(r)
+              except urllib.error.HTTPError as e:
+                  try:return e.code,json.load(e)
+                  except Exception:return e.code,{}
+          def chunk(t,x):return struct.pack(">I",len(x))+t+x+struct.pack(">I",zlib.crc32(t+x)&0xffffffff)
+          w,h=256,160
+          raw=b"".join(b"\0"+bytes([20,60,120])*w for _ in range(h))
+          png=b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",w,h,8,2,0,0,0))+chunk(b"IDAT",zlib.compress(raw))+chunk(b"IEND",b"")
+          dataurl="data:image/png;base64,"+base64.b64encode(png).decode()
+          t={"type":"input_text","text":"Return a JSON object describing the solid color."}
+          def count(label,model,inp,extras=True):
+              body={"model":model,"input":inp}
+              if extras:body.update(instructions="Return JSON.",reasoning={"effort":"low"},text={"format":{"type":"json_object"}})
+              code,data=call("responses/input_tokens",body)
+              err=data.get("error",{})
+              msg=str(err.get("message",""))
+              if "data:image" in msg or key in msg:msg="[redacted]"
+              print(label,code,"tokens",data.get("input_tokens"),"error",err.get("type"),err.get("param"),msg[:300],flush=True)
+              return code
+          for model in ["gpt-6.2-sol","gpt-6-luna"]:
+              print("MODEL",model,flush=True)
+              count("text",model,"Return a JSON object")
+              for mode in ["current","canonical","minimal","auto","low"]:
+                  img={"type":"input_image","image_url":dataurl,"detail":"high"}
+                  msg={"type":"message","role":"user","content":[t,img]}
+                  if mode!="current":msg.pop("type")
+                  if mode=="minimal":img.pop("detail")
+                  if mode in ("auto","low"):img["detail"]=mode
+                  code=count(mode,model,[msg],extras=mode!="minimal")
+                  if code==200:break
+          PY
