@@ -164,3 +164,10 @@ const settings=JSON.parse(widget[1]);
 assert.equal(settings.symbol,'OANDA:US30USD');assert.equal(settings.interval,'5');assert.equal(settings.timezone,'Europe/Warsaw');assert.equal(settings.theme,'dark');assert.equal(settings.style,'2');assert.equal(settings.allow_symbol_change,false);assert.match(html,/nie jest notowaniem kontraktu YM/);
 assert.match(html,/class="reaction-summary"/);
 console.log('PASS US30 CFD display widget and reaction panel');
+
+// A real channel outage and zero unresolved directional impact are different.
+const separated={...data,run:{...data.run,status:'OK',architecture:'hourly_information_v1',informationCoverage:{covered_count:30,source_gap_tickers:[],source_limit_method:'measured_channel_redundancy_v1',limited_channel_weight:.4123,limited_channel_tickers:['CAT','HD'],source_gap_weight:0,broad_limited_channels:['broad_macro']}},directionalContext:{...data.directionalContext,scoring_method:'strength_cross_v2',signal_policy:'current_pressure_v1',state:'SESSION_CONTRARY_BACKGROUND',session_direction:'DOWN',session_known_direction:'DOWN',daily_direction:'DOWN',scores:{daily:{net:-.0706,unknown_bound:0},fundamental:{net:.05}},assessment_method:'independent_source_v1',pressure_change:{previous_at:last,delta:0,changed_tickers:[],weights_changed:false}}};
+v=ctx.view(separated);assert.match(v.unknown,/0,00/);assert.match(v.sourceLimitsValue,/41,23/);assert.equal(v.sourceLimitsTone,'red');assert.match(v.sourceLimitsNote,/2\/30.*0,00.*1\./);assert.match(v.pressureChangeNote,/bilans bez zmiany.*0\/30/);
+ctx.render(separated);assert.match(elements.get('sourceLimitsValue').textContent,/41,23/);assert.equal(elements.get('pressureChangeNote').hidden,false);
+v=ctx.view({...separated,run:{...separated.run,informationCoverage:{covered_count:30}}});assert.equal(v.sourceLimitsValue,'—');
+console.log('PASS independent assessment comparison and separate measured source limitations');
