@@ -161,6 +161,8 @@ def snapshot(signal, coverage=None, at=None, checked_at=None,current_weights=Non
             context=evaluate(aa,weights,"NO_DATA",signal["risk"],method,policy)
         context["signal_policy"]=e.get("signal_policy")
         context["signal_basis"]=e.get("signal_basis")
+        context["assessment_method"]=e.get("assessment_method")
+        context["pressure_change"]=e.get("pressure_change")
         context["weight_date"]=weight_date if weights is current_weights and weight_date else e.get("weight_date")
         context["weights_recomputed"]=reweighted
     except (KeyError,ValueError,TypeError):
