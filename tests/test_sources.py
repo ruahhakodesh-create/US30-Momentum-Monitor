@@ -43,6 +43,42 @@ class SourceTests(unittest.TestCase):
             ("OFFICIAL","https://unrelated.example/media/press-releases/bill","House Passes Export Control Legislation",False)]:
             row={"payload":{"feed":"official_house_china","source_type":source,"url":url,"title":title}}
             self.assertEqual(sources.priority_trade_policy(row),expected)
+    def test_cta_title_date_is_local_and_no_borrowing(self):
+        page="https://www.jpmorganchase.com/ir/news"
+        html='<div><div><h2>Company announces quarterly investor update</h2><p>Dec. 19, 2026</p><a href="/ir/news/2026/update">Learn more</a></div><div><h2>Undated release mentioning December 20, 2026</h2><a href="/ir/news/undated">Read more</a></div></div>'
+        rows,meta=sources.extract_listing("ir_JPM",page,html,self.at,"company_JPM")
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0]["payload"]["title"],"Company announces quarterly investor update")
+        self.assertEqual(rows[0]["payload"]["publication_time"],"2026-12-19")
+        self.assertEqual(meta["dated_links"],1)
+    def test_cross_domain_walmart_release_and_future_date_in_title(self):
+        page=sources.IR["WMT"]
+        html='<div><div class="date">12.19.2026</div><a href="https://corporate.walmart.com/news/2026/12/test">Walmart to host earnings call January 19, 2027 View Press Release</a></div><div><time datetime="2026-12-20">Dec 20</time><a href="https://unrelated.example/news/fake">Unrelated company press release</a></div>'
+        rows,meta=sources.extract_listing("ir_WMT",page,html,self.at,"company_WMT")
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0]["payload"]["publication_time"],"2026-12-19")
+        self.assertTrue(sources.linked_official_document("ir_WMT",rows[0]["payload"]["url"],page))
+        self.assertFalse(sources.linked_official_document("ir_JPM",rows[0]["payload"]["url"],sources.IR["JPM"]))
+    def test_jsonld_item_publication_not_page_modified(self):
+        html='''<script type="application/ld+json">{"@type":"ItemList","itemListElement":[{"item":{"@type":"NewsArticle","url":"https://example.com/news/release","headline":"Company announces important results","datePublished":"2026-12-20T15:15:00Z"}},{"item":{"@type":"Article","url":"https://example.com/news/undated","headline":"Only date modified on page","dateModified":"2026-12-20"}},{"item":{"@type":"NewsArticle","url":"https://unrelated.example/news/other","headline":"Not an official release","datePublished":"2026-12-20"}}]}</script>'''
+        rows,meta=sources.extract_listing("ir_X","https://example.com/news",html,self.at,"company_X")
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0]["payload"]["publication_precision"],"TIMESTAMP")
+        self.assertEqual(rows[0]["payload"]["publication_time"],"2026-12-20T15:15:00+00:00")
+    def test_dated_time_attribute_keeps_time(self):
+        html='<article><a href="/news/one">Company releases official results</a><time datetime="2026-12-20T15:15:00Z">December 20, 2026</time></article>'
+        rows,_=sources.extract_listing("ir_X","https://example.com/news",html,self.at,"company_X")
+        self.assertEqual(rows[0]["payload"]["publication_precision"],"TIMESTAMP")
+    def test_alternate_newsroom_keeps_failure_and_no_false_success(self):
+        first={"status":"NO_DATED_RELEASES"}; good={"status":"OK","latest_published_at":self.at.isoformat()}
+        with patch.object(sources,"primary_feed",return_value=([],{"status":"HTTP_ERROR"})),patch.object(sources,"issuer_listing",side_effect=[([],first),([{"id":"example"}],good)]):
+            rows,meta=sources.issuer_news("AMZN",sources.IR["AMZN"],self.at)
+        self.assertEqual(meta["primary"],first)
+        self.assertEqual(meta["fallback"],"OFFICIAL_COMPANY_NEWSROOM")
+        self.assertEqual(rows,[{"id":"example"}])
+        with patch.object(sources,"primary_feed",return_value=([],{"status":"HTTP_ERROR"})),patch.object(sources,"issuer_listing",side_effect=[([],first),([],first)]):
+            rows,meta=sources.issuer_news("AMZN",sources.IR["AMZN"],self.at)
+        self.assertEqual(meta["status"],"NO_DATED_RELEASES")
     def test_calendar_no_lookahead(self):
         row={"country":"US","event":"GDP QoQ","date":"2026-12-21 13:30:00","impact":"High","unit":"%","previous":1,"estimate":2,"actual":None}
         first=sources.merge_calendar({},[row],self.at)
