@@ -110,4 +110,20 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(row["blocking_event_keys"],[])
         self.assertEqual(row["daily"],"UNKNOWN")
 
+    def test_separate_measured_source_limits_with_alternative_coverage(self):
+        states={"company_CAT":"HTTP_ERROR","ir_CAT":"HTTP_ERROR","sec_CAT":"OK","yahoo_CAT":"OK",
+                "company_HD":"OK","ir_HD":"NO_RECENT_ITEMS","sec_HD":"OK","yahoo_HD":"OK",
+                "company_CVX":"HTTP_ERROR","ir_CVX":"HTTP_ERROR","sec_CVX":"OK","yahoo_CVX":"OK",
+                "broad_macro":"HTTP_ERROR","broad_fed":"OK"}
+        h,m=inputs(states,{"yahoo_CVX":76})
+        info=c.assess(["CAT","HD","CVX"],h,m,[],[],at=AT)
+        summary=c.summarize(info,{"CAT":.25,"HD":.5,"CVX":.25},health=h)
+        self.assertEqual(summary["covered_count"],2)
+        self.assertEqual(summary["limited_channel_weight"],.5) # count constituents only once
+        self.assertEqual(summary["source_gap_weight"],.25)
+        self.assertEqual(summary["limited_channel_tickers"],["CAT","CVX"])
+        self.assertEqual(summary["broad_limited_channels"],["broad_macro"])
+        self.assertEqual(info["companies"]["CAT"]["transport"],"COVERED")
+        self.assertEqual(info["companies"]["CVX"]["transport"],"SOURCE_GAP")
+
 if __name__=="__main__":unittest.main()
