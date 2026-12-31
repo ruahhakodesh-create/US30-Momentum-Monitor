@@ -459,11 +459,14 @@ def official_calendar(db):
 
 def macro_context(db):
     calendar=fmp_calendar(db);official=official_calendar(db)
+    watch=state(db,"macro_watch_calendar")
+    dol_rows=[r for r in watch.get("entries",[]) if r.get("group")=="DOL_CLAIMS"]
+    dol_health={"DOL":watch.get("health",{}).get("DOL","UNAVAILABLE")}
     surveyed=state(db,"macro_pre_release_consensus")
     return {"survey_consensus":sorted(surveyed.get("entries",{}).values(),key=lambda x:x["scheduled_at"])[-20:],
             "vendor_calendar_status":calendar.get("status"),"vendor_calendar_observed_at":calendar.get("at"),
             "vendor_events":sorted(calendar.get("entries",{}).values(),key=lambda x:x["scheduled_at"])[:60],
-            "official_release_schedule":official.get("entries",[]),"official_schedule_health":official.get("health",{}),
+            "official_release_schedule":official.get("entries",[])+dol_rows,"official_schedule_health":{**official.get("health",{}),**dol_health},
             "note":"Only a pre_release_estimate with observation strictly before the release is a stored expectation; vendor actual requires official verification. Schedule alone is not consensus."}
 
 def official_direct_evidence(row,full=False):
