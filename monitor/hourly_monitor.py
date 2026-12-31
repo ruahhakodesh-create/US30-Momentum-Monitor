@@ -434,13 +434,19 @@ def run(db,runid,mode):
         cal=macro_watch.calendar(db,now())
         # Read real completed scheduled releases once, without waiting or paying.
         at=now()
-        for item in cal.get("entries",[]):
+        dol_rows=macro_watch.dol_due(cal,at)
+        for item in [r for r in cal.get("entries",[]) if r.get("group")!=macro_watch.DOL_GROUP]+dol_rows:
             target=datetime.fromisoformat(item["scheduled_at"])
-            if at-timedelta(hours=2)<=target<=at:
+            is_dol=item["group"]==macro_watch.DOL_GROUP
+            if is_dol or at-timedelta(hours=2)<=target<=at:
                 try:
-                    ds,_=macro_watch.probe(item["group"],target,item,at)
+                    if is_dol and db.get("market_events",{"select":"id","id":"eq."+macro_watch.dol_event_id(target),"limit":"1"}):
+                        report["dol_claims"]="ALREADY_CAPTURED";continue
+                    ds,release_status=macro_watch.probe(item["group"],target,item,at)
                     sources.upsert_events(db,[macro_watch.as_event(item["group"],d,target,now(),item) for d in ds])
-                except Exception:pass
+                    if is_dol:report["dol_claims"]=release_status
+                except Exception as e:
+                    if is_dol:report["dol_claims"]=type(e).__name__
         macro=bls.context(bls.collect(db));fund["release_calendar"]=sources.macro_context(db)
         docs,headlines,omitted,total=original_packet(db,fund,now())
         policy=information_coverage.assess(fund["roster"],health,metrics,[],[],at=now())
