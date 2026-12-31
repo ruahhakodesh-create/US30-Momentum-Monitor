@@ -241,7 +241,8 @@ function makeView(data){
   if(holiday){status='Przerwa świąteczna';notice='Rynek YM zamknięty – '+holiday.name+'. Analizy wznowią się automatycznie w następnym dniu handlowym. Widoczne informacje pochodzą z wcześniejszej oceny.'}
   else if(paused){status='Poza godzinami analiz';notice='Analizy są wstrzymane. Cykle rozpoczynają się co godzinę od 09:00 do 21:00 PL w dni robocze; okno wykonania kończy się o 22:00. Widoczne informacje pochodzą z wcześniejszej oceny.'}
   else if(run?.status==='ERROR'||data?.collector?.status==='FAILED'&&(!run||validDate(data.collector.captured_at)>=checked)){
-    status='Błąd systemu';statusTone='red';notice='Błąd ostatniego wykonania. Nie traktuj zapisanej oceny jako aktualnej.';noticeTone='red';
+    const incomplete=run?.error==='Incomplete model response hourly_analysis max_output_tokens';
+    status=incomplete?'Nieukończona analiza AI':'Błąd systemu';statusTone='red';notice=incomplete?'Model osiągnął limit długości odpowiedzi przed ukończeniem analizy. Nie traktuj poprzedniej oceny jako aktualnej.':'Błąd ostatniego wykonania. Nie traktuj zapisanej oceny jako aktualnej.';noticeTone='red';
   }else if(run?.status==='BUDGET_LIMIT'||run?.budgetDeferred){status='Ograniczenie budżetu';statusTone='red';notice='Nie wszystkie informacje zostały zweryfikowane z powodu limitu API.';noticeTone='red'}
   else if(stale){status='Brak świeżego sprawdzenia';notice='Ostatnie sprawdzenie przekroczyło planowany cykl.'}
   else if(run?.analysis==='MATERIALITY_RETRY_REQUIRED'){status='Ocena wymaga ponowienia';notice='Zweryfikowane fakty zostały zachowane. Odpowiedź AI nie przeszła kontroli odwołań.'}
